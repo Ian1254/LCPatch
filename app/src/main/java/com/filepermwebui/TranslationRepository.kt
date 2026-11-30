@@ -118,7 +118,9 @@ class TranslationRepository(private val context: Context) {
 
     private fun readPack(entry: DownloadedTranslation, target: File) {
         if (rootMode()) {
-            require(runRoot("cp -R ${quote(entry.path)} ${quote(target.absolutePath)} && chmod -R 0755 ${quote(target.absolutePath)}")) { "無法讀取漢化目錄" }
+            require(runRoot(rootPackStagingCommand(File(entry.path), target, staging, android.os.Process.myUid()))) {
+                "無法讀取漢化目錄"
+            }
         } else {
             val source = localPacks.list().firstOrNull { it.canonicalPath == File(entry.path).canonicalPath }
                 ?: error("找不到 App 內的漢化目錄")
@@ -294,11 +296,16 @@ class TranslationRepository(private val context: Context) {
         }
     }
 
-    private suspend fun applyPrepared(raw: File, displayName: String, progress: suspend (ApplyProgress) -> Unit): String {
+    private suspend fun applyPrepared(raw: File, displayName: String, progress: suspend (ApplyProgress) -> Unit,
+        expectedVersion: String? = null): String {
         val pack = safeName(displayName)
         val unpacked = File(staging, pack)
         unpacked.deleteRecursively(); unpacked.mkdirs()
         require(File(raw, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
+        val sourceMetadata=File(raw,".lcpatch-upstream.json").takeIf {it.isFile && it.length()<8192}?.readText()
+            ?:File(raw,"Localize/cn/$VERSION_MARKER").takeIf {it.isFile && it.length()<8192}?.readText()
+        val installedVersion = installedPackVersion(sourceMetadata, null) ?: ensurePackIdentity(raw)
+        requireSourcePackVersion(expectedVersion, installedVersion)
         progress(ApplyProgress("正在整理漢化文件", 0, 0))
         normalizeForLanguage(raw, unpacked, targetLanguage(), progress)
         val script = File(raw, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()?.takeIf { it in setOf("簡體", "繁體") }
@@ -326,9 +333,6 @@ class TranslationRepository(private val context: Context) {
             val reason = generateSequence(error) { it.cause }.take(8).last()
             throw IllegalStateException("PC 翻譯處理失敗，尚未寫入遊戲：${reason.message ?: reason.javaClass.simpleName}", error)
         }
-        val sourceMetadata=File(raw,".lcpatch-upstream.json").takeIf {it.isFile && it.length()<8192}?.readText()
-            ?:File(raw,"Localize/cn/$VERSION_MARKER").takeIf {it.isFile && it.length()<8192}?.readText()
-        val installedVersion = installedPackVersion(sourceMetadata, null) ?: ensurePackIdentity(raw)
         val runtimeMetadata = JSONObject().put("schema", 1)
         runtimeMetadata.put(if (installedVersion.startsWith("sha256:")) "content_id" else "version", installedVersion)
         sourceMetadata?.let { runCatching { JSONObject(it).optString("url") }.getOrNull() }
@@ -454,15 +458,15 @@ class TranslationRepository(private val context: Context) {
             LogRepository.append(context, "INFO", "translation.native_applied", "已寫入原生語言目錄：${entry.name}")
             return@withContext entry.name
         }
-        val raw = File(staging, "${safeName(entry.name)}.raw").also { it.deleteRecursively() }
-        require(runRoot("cp -R ${quote(entry.path)} ${quote(raw.absolutePath)} && chmod -R 0755 ${quote(raw.absolutePath)}")) { "無法讀取已下載漢化目錄" }
+        val raw = File(staging, "${safeName(entry.name)}.raw")
+        readPack(entry, raw)
         if (!File(raw, PUA_MARKER).isFile) {
             encodeDirectoryToPua(raw, progress)
             File(raw, PUA_MARKER).writeText("1")
             validateJsonDirectory(File(raw, "Localize"))
             require(runRoot("rm -rf ${quote(entry.path)} && cp -R ${quote(raw.absolutePath)} ${quote(entry.path)} && chmod -R 0755 ${quote(entry.path)}")) { "無法儲存 PUA 轉換結果" }
         }
-        applyPrepared(raw, entry.name, progress)
+        applyPrepared(raw, entry.name, progress, expectedVersion = entry.version)
     }
 
     suspend fun importCustom(uri: Uri, displayName: String): DownloadedTranslation = withContext(Dispatchers.IO) {
