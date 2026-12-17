@@ -175,11 +175,10 @@ class TranslationApplyService : Service() {
                 if (fromNotification) check(intent?.getStringExtra(EXTRA_LANGUAGE) == repository.targetLanguage().id) {
                     "覆蓋語言已變更，請回 LCPatch 重新選擇漢化"
                 }
-                check(NativeStorageClient.status(this@TranslationApplyService) == "已授權") {
+                check(NativeStorageClient.awaitAuthorization(this@TranslationApplyService)) {
                     "請先啟動 Stellar 並授權 LCPatch"
                 }
-                val entry = repository.downloaded().firstOrNull { it.path == packPath }
-                    ?: error("找不到指定的已下載漢化包")
+                val entry = repository.nativePack(packPath)
                 repository.apply(entry, nativeProgress = { done, count ->
                     reportProgress(done, count)
                 }, progress = { value -> BackgroundApplyState.progress(value) })

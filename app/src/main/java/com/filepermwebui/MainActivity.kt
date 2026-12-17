@@ -215,7 +215,6 @@ class MainActivity : ComponentActivity() {
         val backgroundApply by BackgroundApplyState.state.collectAsState()
         val applying = localApplying || backgroundApply.busy
         val applyProgress = if (backgroundApply.busy) backgroundApply.progress else localApplyProgress
-        var selectedStellarPath by rememberSaveable { mutableStateOf(appPrefs.getString("stellar_selected_pack", appPrefs.getString("shizuku_selected_pack", null))) }
         var installingEntryKey by taskState.installingEntryKey
         var nativeDownloadEntryKey by taskState.nativeDownloadEntryKey
         val downloadEntryKey = installingEntryKey ?: nativeDownloadEntryKey
@@ -237,6 +236,10 @@ class MainActivity : ComponentActivity() {
         var activePackPath by remember { mutableStateOf(translations.activePackPath()) }
         var translationEnabled by remember { mutableStateOf(translations.translationEnabled()) }
         var targetLanguage by remember { mutableStateOf(translations.targetLanguage()) }
+        val selectionKey = "stellar_selected_pack_${targetLanguage.id}"
+        var selectedStellarPath by remember(selectionKey, rootMode) {
+            mutableStateOf(if (rootMode) null else appPrefs.getString(selectionKey, translations.activePackPath()))
+        }
         var fontName by remember { mutableStateOf(translations.fontName()) }
         var activePackRevision by remember { mutableIntStateOf(0) }
         var runtimeInspection by remember(rootMode, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
@@ -601,7 +604,7 @@ class MainActivity : ComponentActivity() {
                 return
             }
             selectedStellarPath=path
-            appPrefs.edit().putString("stellar_selected_pack",path).apply()
+            appPrefs.edit().putString(selectionKey,path).apply()
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
                 permissionReapplyPath=path
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -717,7 +720,7 @@ class MainActivity : ComponentActivity() {
                     }
                     hasInstalled
                 }.onSuccess {
-                    activeScript = translations.activeScript()
+                    refreshActivePack()
                     taskState.success(if (!it) {
                         "覆蓋語言已設為 ${language.label}"
                     } else {
@@ -855,7 +858,7 @@ class MainActivity : ComponentActivity() {
                             packDeleteSelection=ArrayList(failures)
                             packDeleteMode=failures.isNotEmpty()
                             if(selectedStellarPath!=null && downloadedPacks.none {it.path==selectedStellarPath}) {
-                                selectedStellarPath=null;appPrefs.edit().remove("stellar_selected_pack").remove("shizuku_selected_pack").apply()
+                                selectedStellarPath=null;appPrefs.edit().remove(selectionKey).apply()
                             }
                             if(failures.isEmpty()) taskState.success("已刪除 ${targets.size} 個漢化包")
                             else taskState.error("已刪除 ${targets.size-failures.size} 個；${failures.size} 個刪除失敗，已保留勾選，可重試")
@@ -915,9 +918,7 @@ class MainActivity : ComponentActivity() {
                                             targetLanguage = TranslationRepository.LANGUAGES.first()
                                             translations.setTargetLanguage(targetLanguage)
                                         }
-                                        activeName = translations.activeName()
-                                        activeScript = translations.activeScript()
-                                        translationEnabled = translations.translationEnabled()
+                                        refreshActivePack()
                                         downloadedPacks = emptyList()
                                         catalog = emptyList()
                                         refreshCatalog()

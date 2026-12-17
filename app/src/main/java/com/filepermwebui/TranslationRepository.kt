@@ -76,13 +76,24 @@ class TranslationRepository(private val context: Context) {
 
     private val localPacks = LocalPackStorage(File(context.filesDir, "translations/packs"))
 
-    init {
-        // Preserve the last explicit choice on upgrades. Never infer Root from an old pack alone.
+    init { synchronized(TranslationRepository::class.java) {
         if (prefs.contains("patch_mode")) {
             val root = prefs.getString("patch_mode", null) == "ROOT_LSPOSED"
             prefs.edit().putBoolean("root_mode", root).remove("patch_mode").apply()
         }
-    }
+        if (prefs.contains("native_active_name")) {
+            val language = prefs.getString("native_active_language", null) ?: targetLanguage().id
+            val edit = prefs.edit()
+            for (field in listOf("name", "version", "source_path")) {
+                val old = "native_active_$field"
+                edit.putString("native_active_${language}_$field", prefs.getString(old, null)).remove(old)
+            }
+            edit.remove("native_active_language").apply()
+        }
+    } }
+
+    private fun activeKey(field: String): String =
+        if (rootMode()) "active_$field" else "native_active_${targetLanguage().id}_$field"
 
     fun rootMode(): Boolean = prefs.getBoolean("root_mode", prefs.contains("active_name"))
     fun setRootMode(enabled: Boolean) {
@@ -204,9 +215,12 @@ class TranslationRepository(private val context: Context) {
             val matchedVersion=matchedSourceVersion(identity,reference,version)
             if(matchedVersion!=null) {
                 ensurePackIdentity(directory,entry.url,matchedVersion)
-                if (directory.absolutePath == prefs.getString("native_active_source_path", null) &&
-                    identity == prefs.getString("native_active_version", null)) {
-                    prefs.edit().putString("native_active_version", matchedVersion).apply()
+                for (language in listOf("jp", "kr")) {
+                    val prefix = "native_active_${language}_"
+                    if (directory.absolutePath == prefs.getString(prefix + "source_path", null) &&
+                        identity == prefs.getString(prefix + "version", null)) {
+                        prefs.edit().putString(prefix + "version", matchedVersion).apply()
+                    }
                 }
             }
             prefs.edit().putString("version_checked.$identity",entry.url+entry.sourceDigest.orEmpty()).apply()
@@ -366,7 +380,7 @@ class TranslationRepository(private val context: Context) {
         return displayName
     }
 
-    fun activeVersion(): String? = prefs.getString(if(rootMode()) "active_version" else "native_active_version",null)
+    fun activeVersion(): String? = prefs.getString(activeKey("version"), null)
 
     private fun runtimeVersionEvidence(directory: String): Pair<String?,String?> {
         val metadata=RootShell.run("cat ${quote("$directory/$VERSION_MARKER")} 2>/dev/null || true",timeoutMs=15_000L,maxOutputChars=8192).output
@@ -374,9 +388,9 @@ class TranslationRepository(private val context: Context) {
         return metadata.takeIf {it.isNotBlank()} to coverage.takeIf {it.isNotBlank()}
     }
 
-    fun activePackPath(): String? = prefs.getString(if(rootMode()) "active_source_path" else "native_active_source_path",null)
+    fun activePackPath(): String? = prefs.getString(activeKey("source_path"), null)
 
-    fun activeName(): String = prefs.getString(if (rootMode()) "active_name" else "native_active_name", "尚未選擇") ?: "尚未選擇"
+    fun activeName(): String = prefs.getString(activeKey("name"), "尚未選擇") ?: "尚未選擇"
     fun activeScript(): String = if (!rootMode()) "日文字形" else prefs.getString("active_script", null)?.takeIf { it in setOf("簡體", "繁體") }
         ?: inferScript(activeName())
 
@@ -386,6 +400,11 @@ class TranslationRepository(private val context: Context) {
             require(runRoot("test ! -L ${quote(target.absolutePath)} && rm -rf -- ${quote(target.absolutePath)} && test ! -e ${quote(target.absolutePath)}")) {"無法刪除漢化包"}
         } else localPacks.delete(entry.path)
         LogRepository.append(context,"INFO","translation.download_deleted","已刪除下載的漢化包：${entry.name}；遊戲內漢化維持原狀")
+    }
+
+    internal suspend fun nativePack(path: String): DownloadedTranslation = withContext(Dispatchers.IO) {
+        check(!rootMode()) { "請切換至無 Root 模式" }
+        localPacks.read(path)
     }
 
     suspend fun downloaded(): List<DownloadedTranslation> = withContext(Dispatchers.IO) {
@@ -433,15 +452,13 @@ class TranslationRepository(private val context: Context) {
         if (!rootMode()) {
             val language = targetLanguage()
             val raw = File(staging, "native-source")
-            val prepared = File(staging, "native-prepared").also { check(it.deleteRecursively() && it.mkdirs()) { "無法重建漢化暫存目錄" } }
             readPack(entry, raw)
+            val directory = nativeLanguageSource(File(raw, "Localize"), language)
             prepareCharacters(raw, progress)
-            normalizeForLanguage(raw, prepared, language, progress)
-            val directory = File(prepared, nativeExportPath(language))
             run {
                 val archive = File(staging, "native-transfer.zip")
                 try {
-                    zipDirectory(directory, archive.outputStream())
+                    zipDirectory(directory, archive.outputStream(), language, progress)
                     progress(ApplyProgress("正在透過 Stellar 寫入原生語言文件", 0, 0))
                     NativeStorageClient.use(context) { service ->
                         ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
@@ -457,9 +474,10 @@ class TranslationRepository(private val context: Context) {
                     }
                 } finally { archive.delete() }
             }
-            prefs.edit().putString("native_active_name", entry.name).putString("native_active_language", language.id)
-                .putString("native_active_version",entry.version ?: ensurePackIdentity(raw)).putString("native_active_source_path",entry.path).apply()
-            LogRepository.append(context, "INFO", "translation.native_applied", "已寫入原生語言目錄：${entry.name}")
+            val prefix = "native_active_${language.id}_"
+            prefs.edit().putString(prefix + "name", entry.name).putString(prefix + "version", entry.version ?: ensurePackIdentity(raw))
+                .putString(prefix + "source_path", entry.path).apply()
+            runCatching { LogRepository.append(context, "INFO", "translation.native_applied", "已套用至${language.label}：${entry.name}") }
             return@withContext entry.name
         }
         val raw = File(staging, "${safeName(entry.name)}.raw")
@@ -551,7 +569,7 @@ class TranslationRepository(private val context: Context) {
     fun hasCustomFont(): Boolean = customFontFile() != null
 
     fun translationEnabled(): Boolean = if (rootMode()) prefs.getBoolean("translation_enabled", true)
-        else prefs.contains("native_active_name")
+        else prefs.contains(activeKey("name"))
 
     fun migrateRuntime() {
         if (!rootMode()) return

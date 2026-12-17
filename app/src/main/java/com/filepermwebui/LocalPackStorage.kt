@@ -10,12 +10,18 @@ internal class LocalPackStorage(private val root: File) {
     fun list(): List<File> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
         ?.sortedBy { it.name.lowercase() }.orEmpty()
 
+    fun read(path: String): DownloadedTranslation {
+        val file = validatedPackPath(root, path)
+        check(file.isDirectory) { "找不到指定的已下載漢化包" }
+        val script = File(file, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()
+            ?.takeIf { it in setOf("簡體", "繁體") } ?: "日文字形"
+        return DownloadedTranslation(file.name, file.absolutePath, script, File(file, ".lcpatch-pua").isFile,
+            readLocalPackVersion(file))
+    }
+
     fun downloaded(): List<DownloadedTranslation> = list().map { file ->
         try {
-            val script = File(file, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()
-                ?.takeIf { it in setOf("簡體", "繁體") } ?: "日文字形"
-            DownloadedTranslation(file.name, file.absolutePath, script, File(file, ".lcpatch-pua").isFile,
-                readLocalPackVersion(file))
+            read(file.absolutePath)
         } catch (_: Exception) {
             // Keep damaged directories visible so users can delete or replace them.
             DownloadedTranslation(file.name, file.absolutePath)
@@ -65,12 +71,34 @@ internal class LocalPackStorage(private val root: File) {
     }
 }
 
-internal fun zipDirectory(directory: File, output: OutputStream) {
+internal suspend fun zipDirectory(
+    directory: File, output: OutputStream, language: OverrideLanguage? = null,
+    progress: suspend (ApplyProgress) -> Unit = {}
+) {
     ZipOutputStream(output.buffered()).use { zip ->
-        directory.walkTopDown().filter(File::isFile).forEach { file ->
-            zip.putNextEntry(ZipEntry(file.relativeTo(directory).invariantSeparatorsPath))
-            file.inputStream().use { it.copyTo(zip) }
+        val files = directory.walkTopDown().filter {
+            it.isFile && (language == null || it.extension.equals("json", true))
+        }.toList()
+        require(files.isNotEmpty()) { "漢化包沒有可套用的語言文件" }
+        val names = hashSetOf<String>()
+        val buffer = ByteArray(64 * 1024)
+        val stage = "正在整理${language?.label.orEmpty()}覆蓋文件"
+        progress(ApplyProgress(stage, 0, files.size))
+        files.forEachIndexed { index, file ->
+            val relative = file.relativeTo(directory)
+            val name = if (language == null) relative.invariantSeparatorsPath else
+                File(relative.parentFile, correctedLanguageFileName(relative.name, language.prefix)).invariantSeparatorsPath
+            require(names.add(name.lowercase())) { "漢化包內有同名語言文件：$name" }
+            zip.putNextEntry(ZipEntry(name))
+            file.inputStream().use { input ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    zip.write(buffer, 0, count)
+                }
+            }
             zip.closeEntry()
+            if (index == files.lastIndex || (index + 1) % 16 == 0) progress(ApplyProgress(stage, index + 1, files.size))
         }
     }
 }

@@ -10,6 +10,23 @@ import java.util.zip.ZipInputStream
 class NativePackStorageTest {
     private val jp = OverrideLanguage("jp", "日本語", "JP")
 
+    @Test fun readingOnePackLeavesItsMetadataAndOtherPacksAlone() {
+        val root = Files.createTempDirectory("native-lookup").toFile()
+        try {
+            val packs = LocalPackStorage(root)
+            val selected = File(root, "chosen").apply { mkdirs() }
+            val other = File(root, "other").apply { mkdirs() }
+            ensurePackIdentity(selected, version = "123")
+            val metadata = File(selected, ".lcpatch-upstream.json")
+            assertTrue(metadata.setLastModified(1600000000000L))
+            val before = metadata.lastModified()
+            assertEquals("123", packs.read(selected.absolutePath).version)
+            assertEquals(before, metadata.lastModified())
+            assertTrue(other.list().orEmpty().isEmpty())
+            assertThrows(IllegalArgumentException::class.java) { packs.read(root.absolutePath) }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun nativeFilesUseTheGameResourcesPathRatherThanTheHookCache() {
         assertEquals("Android/data/com.ProjectMoon.LimbusCompany/files/Assets/Resources_moved/Localize/jp", nativeExportPath(jp))
         assertEquals("Android/data/com.ProjectMoon.LimbusCompany/files/Assets/Resources_moved/Localize/kr",
@@ -49,11 +66,30 @@ class NativePackStorageTest {
             val path = "${nativeExportPath(jp)}/JP_Test.json"
             File(root, path).apply { requireNotNull(parentFile).mkdirs(); writeText("{\"content\":\"戦闘\"}") }
             val bytes = ByteArrayOutputStream()
-            zipDirectory(root, bytes)
+            kotlinx.coroutines.runBlocking { zipDirectory(root, bytes) }
             ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
                 assertEquals(path, zip.nextEntry.name)
                 assertEquals("{\"content\":\"戦闘\"}", zip.readBytes().toString(Charsets.UTF_8))
                 assertNull(zip.nextEntry)
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun transferNormalizesNamesWithoutOverwritingCollisions() {
+        val root = Files.createTempDirectory("native-transfer").toFile()
+        try {
+            File(root, "sub/Story.json").apply { parentFile.mkdirs(); writeText("123") }
+            File(root, "LICENSE").writeText("skip")
+            val bytes = ByteArrayOutputStream()
+            kotlinx.coroutines.runBlocking { zipDirectory(root, bytes, jp) }
+            ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+                assertEquals("sub/JP_Story.json", zip.nextEntry.name)
+                assertEquals("123", String(zip.readBytes()))
+                assertNull(zip.nextEntry)
+            }
+            File(root, "sub/KR_Story.json").writeText("456")
+            assertThrows(IllegalArgumentException::class.java) {
+                kotlinx.coroutines.runBlocking { zipDirectory(root, ByteArrayOutputStream(), jp) }
             }
         } finally { root.deleteRecursively() }
     }
