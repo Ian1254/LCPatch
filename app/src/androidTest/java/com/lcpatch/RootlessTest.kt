@@ -18,6 +18,36 @@ import java.util.zip.ZipOutputStream
 class RootlessTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun switchingRemembersLanguagesWithoutAnInstalledRootPack() {
+        val prefs = context.getSharedPreferences("translations", Context.MODE_PRIVATE)
+        val keys = listOf("root_mode", "active_name", "override_language", "root_language", "stellar_language",
+            "paused_mods", "paused_translation")
+        val before = prefs.all
+        val edit = prefs.edit()
+        keys.forEach { edit.remove(it) }
+        edit.putBoolean("root_mode", true).putString("override_language", "en").commit()
+        try {
+            kotlinx.coroutines.runBlocking {
+                val repository = TranslationRepository(context)
+                repository.switchMode(repository.modeSwitch(false))
+                assertEquals("jp", repository.targetLanguage().id)
+                repository.setTargetLanguage(TranslationRepository.LANGUAGES.first { it.id == "kr" })
+                repository.switchMode(repository.modeSwitch(true))
+                assertEquals("en", repository.targetLanguage().id)
+                repository.switchMode(repository.modeSwitch(false))
+                assertEquals("kr", repository.targetLanguage().id)
+            }
+        } finally {
+            val restore = prefs.edit()
+            keys.forEach { key -> when (val old = before[key]) {
+                is String -> restore.putString(key, old)
+                is Boolean -> restore.putBoolean(key, old)
+                else -> restore.remove(key)
+            } }
+            restore.commit()
+        }
+    }
+
     @Test fun unknownLegacyModeDoesNotEnableRoot() {
         val prefs = context.getSharedPreferences("translations", Context.MODE_PRIVATE)
         prefs.edit().putString("patch_mode", "retired").putBoolean("root_mode", true).commit()

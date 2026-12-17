@@ -370,6 +370,14 @@ class MainActivity : ComponentActivity() {
         }
         val game = remember(resumeRevision) { gameInfo() }
         fun refreshActivePack() {
+            if (rootMode != translations.rootMode()) {
+                rootMode = translations.rootMode()
+                targetLanguage = translations.targetLanguage()
+                downloadedPacks = emptyList()
+                catalog = emptyList()
+                packMenuOpen = false
+                packDeleteMode = false
+            }
             activeName = translations.activeName()
             activeScript = translations.activeScript()
             activeVersion = translations.activeVersion()
@@ -555,6 +563,28 @@ class MainActivity : ComponentActivity() {
                 if (requestedMode != translations.rootMode() || requestedLanguage != translations.targetLanguage().id) refreshCatalog()
             }
         }
+        var pendingMode by remember { mutableStateOf<ModeSwitch?>(null) }
+        fun switchMode(plan: ModeSwitch) {
+            if (localApplying || backgroundApply.busy || downloadEntryKey != null || plan.root == rootMode) return
+            localApplying = true
+            localApplyProgress = ApplyProgress("正在切換運作模式", 0, 0)
+            taskState.launchTask {
+                try {
+                    val status = translations.switchMode(plan)
+                    refreshActivePack()
+                    taskState.success(status)
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { taskState.error("無法切換模式：${e.message}") }
+                finally { localApplying = false; localApplyProgress = null }
+            }
+        }
+        pendingMode?.let { plan ->
+            val target = if (plan.root) "Root ＋ LSPosed" else "無 Root"
+            val action = if (plan.root) "還原" else "暫停"
+            SystemConfirmDialog("切換至$target", "會關閉遊戲並$action${plan.content}，保留目前設定。", "切換",
+                onDismiss = { pendingMode = null },
+                onConfirm = { pendingMode = null; switchMode(plan) })
+        }
         LaunchedEffect(page) {
             if (page == DOWNLOAD && catalog.isEmpty() && !catalogLoading) refreshCatalog()
         }
@@ -603,7 +633,7 @@ class MainActivity : ComponentActivity() {
                 else taskState.success(backgroundApply.result ?: "漢化套用完成")
             }
         }
-        LaunchedEffect(resumeRevision) { refreshCatalog() }
+        LaunchedEffect(resumeRevision, rootMode) { refreshCatalog() }
         LaunchedEffect(page, resumeRevision, rootMode) {
             if (rootMode && (page == OVERVIEW || page == ONBOARDING)) {
                 // Restore accurate state after launch/resume without spamming notices.
@@ -966,19 +996,13 @@ class MainActivity : ComponentActivity() {
                                 OverlayDropdownPreference(
                                     title = "運作模式",
                                     items = listOf("無 root", "Root ＋ LSPosed"),
-                                    enabled = !applying && installingEntryKey == null && (!rootMode || ((!translationEnabled || activeName == "尚未選擇") && !appliedMods)),
+                                    enabled = !applying && downloadEntryKey == null,
                                     selectedIndex = if (rootMode) 1 else 0,
                                     onSelectedIndexChange = { index ->
-                                        translations.setRootMode(index == 1)
-                                        rootMode = translations.rootMode()
-                                        if (!rootMode && targetLanguage.id == "en") {
-                                            targetLanguage = TranslationRepository.LANGUAGES.first()
-                                            translations.setTargetLanguage(targetLanguage)
+                                        if ((index == 1) != rootMode) {
+                                            val plan = translations.modeSwitch(index == 1)
+                                            if (plan.movesFiles) pendingMode = plan else switchMode(plan)
                                         }
-                                        refreshActivePack()
-                                        downloadedPacks = emptyList()
-                                        catalog = emptyList()
-                                        refreshCatalog()
                                     }
                                 )
                                 val showModSwitch = rootMode && visiblePage == SETTINGS

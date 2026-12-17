@@ -96,9 +96,39 @@ class TranslationRepository(private val context: Context) {
         if (rootMode()) "active_$field" else "native_active_${targetLanguage().id}_$field"
 
     fun rootMode(): Boolean = prefs.getBoolean("root_mode", prefs.contains("active_name"))
-    fun setRootMode(enabled: Boolean) {
-        check(enabled == rootMode() || !rootMode() || !translationEnabled() || activeName() == "尚未選擇") { "請先停用目前漢化再切換模式" }
-        prefs.edit().putBoolean("root_mode", enabled).apply()
+    internal fun modeSwitch(root: Boolean): ModeSwitch {
+        val app = context.getSharedPreferences("app_state", Context.MODE_PRIVATE)
+        return if (root) ModeSwitch(true, prefs.getBoolean("paused_translation", false), prefs.getBoolean("paused_mods", false))
+        else ModeSwitch(false, translationEnabled() && activeName() != "尚未選擇", app.getBoolean("mods_active", false))
+    }
+
+    internal suspend fun switchMode(plan: ModeSwitch): String = withContext(Dispatchers.IO) {
+        check(rootMode() != plan.root && plan == modeSwitch(plan.root)) { "模式或已套用內容有變更，請重新選擇" }
+        val previousLanguage = targetLanguage().id
+        val saved = prefs.getString(if (plan.root) "root_language" else "stellar_language", previousLanguage)
+        val language = LANGUAGES.firstOrNull { it.id == saved && (plan.root || it.id != "en") } ?: LANGUAGES.first()
+        val missing = if (plan.movesFiles) {
+            val command = plan.command("/sdcard/Android/data/$GAME_PACKAGE/cache", "am force-stop $GAME_PACKAGE")
+            val result = RootShell.run(command, timeoutMs = 30000L)
+            check(result.success) { result.output.takeLast(150).ifBlank { "切換失敗，請檢查 Root 授權" } }
+            result.output.lines().filter { it.startsWith("missing-") }
+        } else emptyList()
+        val translationMissing = plan.translation && "missing-0" in missing
+        val modsMissing = plan.mods && (if (plan.translation) "missing-1" else "missing-0") in missing
+        val app = context.getSharedPreferences("app_state", Context.MODE_PRIVATE)
+        if (modsMissing) app.edit().putBoolean("mods_active", false).putString("mods_status", "請重新套用模組").apply()
+        val editor = prefs.edit()
+            .putString(if (plan.root) "stellar_language" else "root_language", previousLanguage)
+            .putString("override_language", language.id)
+            .putBoolean("paused_translation", !plan.root && plan.translation && !translationMissing)
+            .putBoolean("paused_mods", !plan.root && plan.mods && !modsMissing)
+            .putBoolean("root_mode", plan.root)
+        if (translationMissing) {
+            for (field in listOf("name", "source_path", "script", "version")) editor.remove("active_$field")
+        }
+        editor.apply()
+        val label = if (plan.root) "Root ＋ LSPosed" else "無 Root"
+        if (missing.isEmpty()) "已切換至$label" else "已切換至$label，遺失的快取需重新套用"
     }
 
     private fun executeRoot(command: String): RootCommandResult {
