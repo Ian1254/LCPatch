@@ -174,14 +174,17 @@ class MainActivity : ComponentActivity() {
         var page by rememberSaveable { mutableIntStateOf(if (appPrefs.getBoolean("onboarding_done", false)) OVERVIEW else ONBOARDING) }
         var navigationStack by rememberSaveable { mutableStateOf(intArrayOf()) }
         var navigationDirection by rememberSaveable { mutableIntStateOf(1) }
-        val topPages = TOP_LEVEL_PAGES
-        val pagerState = rememberPagerState(initialPage = topPages.indexOf(page).coerceAtLeast(0), pageCount = { topPages.size })
+        var rootMode by remember { mutableStateOf(translations.rootMode()) }
+        val topPages = if (rootMode) ROOT_TOP_LEVEL_PAGES else TOP_LEVEL_PAGES
+        val pagerState = key(rootMode) {
+            rememberPagerState(initialPage = topPages.indexOf(page).coerceAtLeast(0), pageCount = { topPages.size })
+        }
         val pagePosition by remember(pagerState) {
             derivedStateOf {
                 pagerState.currentPage + pagerState.currentPageOffsetFraction
             }
         }
-        var topNavigationTarget by rememberSaveable { mutableIntStateOf(pagerState.currentPage) }
+        var topNavigationTarget by remember(pagerState) { mutableIntStateOf(topPages.indexOf(page).takeIf { it >= 0 } ?: pagerState.currentPage) }
         var topNavigationTransaction by rememberSaveable { mutableIntStateOf(0) }
         var revision by remember { mutableIntStateOf(0) }
         var refreshingLogs by remember { mutableStateOf(false) }
@@ -217,7 +220,6 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(downloadedPacks) {
             packDeleteSelection=ArrayList(packDeleteSelection.filter {path -> downloadedPacks.any {it.path==path}})
         }
-        var rootMode by remember { mutableStateOf(translations.rootMode()) }
         var stellarStatus by remember { mutableStateOf(NativeStorageClient.status(this@MainActivity)) }
         var activeName by remember { mutableStateOf(translations.activeName()) }
         var activeScript by remember { mutableStateOf(translations.activeScript()) }
@@ -328,7 +330,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(topNavigationTransaction, topNavigationTarget) {
+        LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
             if (pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.animateScrollToPage(
                     page = topNavigationTarget,
@@ -409,6 +411,69 @@ class MainActivity : ComponentActivity() {
                 } else Shizuku.requestPermission(101)
             }.onFailure { taskState.error(it.message ?: "無法請求 Stellar 權限") }
         }
+        val modStore = remember { GameModStore(File(filesDir, "pc-mods")) }
+        var gameMods by remember { mutableStateOf<List<GameMod>>(emptyList()) }
+        var removeMod by remember { mutableStateOf<GameMod?>(null) }
+        var confirmMods by remember { mutableStateOf(false) }
+        var modStatus by remember { mutableStateOf(appPrefs.getString("mods_status", null)) }
+        var appliedMods by remember { mutableStateOf(appPrefs.getBoolean("mods_active", false)) }
+        val modsBusy = applying || downloadEntryKey != null
+        LaunchedEffect(rootMode, page, applying) {
+            if (rootMode && page == GAME_MODS && !applying) {
+                try {
+                    gameMods = withContext(Dispatchers.IO) { modStore.list() }
+                    modStatus = appPrefs.getString("mods_status", null)
+                    appliedMods = appPrefs.getBoolean("mods_active", false)
+                } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { taskState.error("讀取模組失敗：${error.message}") }
+            }
+        }
+        fun modTask(stage: String, action: () -> String) {
+            if (!rootMode || localApplying || modsBusy) return
+            localApplying = true
+            localApplyProgress = ApplyProgress(stage, 0, 0)
+            taskState.launchTask {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        check(translations.rootMode())
+                        action()
+                    }
+                    gameMods = withContext(Dispatchers.IO) { modStore.list() }
+                    modStatus = appPrefs.getString("mods_status", null)
+                    appliedMods = appPrefs.getBoolean("mods_active", false)
+                    if (result.isNotBlank()) taskState.success(result)
+                } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { taskState.error("$stage 失敗：${error.message ?: error.javaClass.simpleName}") }
+                finally { localApplyProgress = null; localApplying = false }
+            }
+        }
+        fun changeMod(mod: GameMod, action: ModAction) = modTask("更新模組") {
+            modStore.change(mod.id, action)
+            appPrefs.edit().putString("mods_status", "清單已變更，套用後生效").apply()
+            ""
+        }
+        val modPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) modTask("匯入模組") {
+                val mods = contentResolver.openInputStream(uri)?.use { modStore.importPc(contentName(uri), it) }
+                    ?: error("無法開啟模組")
+                "已匯入 ${mods.last().name}"
+            }
+        }
+        removeMod?.let { mod ->
+            SystemConfirmDialog("移除模組", "移除 ${mod.name}？套用清單後會一併移除遊戲中的覆蓋內容。", "移除",
+                onDismiss = { removeMod = null }, onConfirm = { removeMod = null; changeMod(mod, ModAction.Delete) })
+        }
+        if (confirmMods) SystemConfirmDialog("套用模組", "套用時會關閉遊戲，重新啟動後生效。", "套用",
+            onDismiss = { confirmMods = false }, onConfirm = {
+                confirmMods = false
+                modTask("套用模組") {
+                    val result = applyPcMods(modStore, File(cacheDir, "pc-overlay"))
+                    val summary = if (result.placed == 0) "已停用全部模組" else result.summary()
+                    appPrefs.edit().putBoolean("mods_active", result.placed > 0).putString("mods_status", summary).apply()
+                    LogRepository.append(this@MainActivity, "INFO", "mods.applied", summary)
+                    summary
+                }
+            })
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if(uri!=null) {
                 runCatching {logs.setSelectedFolder(uri)}
@@ -527,6 +592,7 @@ class MainActivity : ComponentActivity() {
         }
         val onboardingDone = appPrefs.getBoolean("onboarding_done", false)
         fun applyNavigation(next: NavigationState) {
+            if (next.page in topPages) topNavigationTarget = topPages.indexOf(next.page)
             page = next.page
             navigationStack = next.stack
             navigationDirection = next.direction
@@ -874,7 +940,7 @@ class MainActivity : ComponentActivity() {
                                 OverlayDropdownPreference(
                                     title = "運作模式",
                                     items = listOf("無 root", "Root ＋ LSPosed"),
-                                    enabled = !applying && installingEntryKey == null && (!rootMode || !translationEnabled),
+                                    enabled = !applying && installingEntryKey == null && (!rootMode || (!translationEnabled && !appliedMods)),
                                     selectedIndex = if (rootMode) 1 else 0,
                                     onSelectedIndexChange = { index ->
                                         translations.setRootMode(index == 1)
@@ -889,6 +955,7 @@ class MainActivity : ComponentActivity() {
                                         refreshCatalog()
                                     }
                                 )
+                                if (rootMode && appliedMods) Text("切換模式前，請先到「模組」停用全部並套用。", Modifier.padding(16.dp))
                                 SystemModeHelp(last=true)
                             }
                         }
@@ -944,6 +1011,37 @@ class MainActivity : ComponentActivity() {
                                         onDownload = { navigateTo(DOWNLOAD) }, onApply = ::applySavedPack)
                                 }
                             )
+                            GAME_MODS -> if (rootMode) {
+                                item {
+                                    Card(insideMargin = PaddingValues(18.dp)) {
+                                        Text("已啟用 ${gameMods.count { it.enabled }} / ${gameMods.size}", style = MiuixTheme.textStyles.title2)
+                                        Text("支援 Carra、Carra2、Lunartique ZIP 貼圖及 FMOD .bank。下方模組優先。", fontSize = 14.sp)
+                                        modStatus?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 14.sp) }
+                                        Spacer(Modifier.height(12.dp))
+                                        SystemSecondaryButton("匯入 PC 模組", { modPicker.launch(arrayOf("*/*")) },
+                                            Modifier.fillMaxWidth(), enabled = !modsBusy)
+                                        Spacer(Modifier.height(8.dp))
+                                        SystemButton(onClick = { confirmMods = true }, modifier = Modifier.fillMaxWidth(),
+                                            enabled = !modsBusy && (appliedMods || gameMods.any { it.enabled })) {
+                                            Text(if (appliedMods && gameMods.none { it.enabled }) "停用全部模組" else "套用模組")
+                                        }
+                                        if (applying) SystemLanguageProgress(applyProgress)
+                                    }
+                                }
+                                items(gameMods.size, key = { gameMods[it].id }) { i ->
+                                    val mod = gameMods[i]
+                                    Card {
+                                        SystemSwitchPreference(title = mod.name, checked = mod.enabled, enabled = !modsBusy,
+                                            summary = "${mod.kind} · ${mod.files} 項" + if (mod.skipped > 0) " · 已略過 ${mod.skipped} 項" else "",
+                                            onCheckedChange = { changeMod(mod, ModAction.Toggle) })
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            TextButton("上移", { changeMod(mod, ModAction.Up) }, enabled = !modsBusy && i > 0)
+                                            TextButton("下移", { changeMod(mod, ModAction.Down) }, enabled = !modsBusy && i < gameMods.lastIndex)
+                                            TextButton("移除", { removeMod = mod }, enabled = !modsBusy)
+                                        }
+                                    }
+                                }
+                            }
                             SETTINGS -> settings(
                                 rootMode = rootMode,
                                 applyProgress = applyProgress,
@@ -1148,8 +1246,13 @@ class MainActivity : ComponentActivity() {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 SystemBottomNavigation(
                                     index = pagerState.currentPage,
-                                    labels = listOf("概觀", "日誌", "設定"),
-                                    icons = listOf(MiuixIcons.Home, Icons.Default.List, MiuixIcons.Settings),
+                                    labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
+                                    icons = topPages.map { when (it) {
+                                        OVERVIEW -> MiuixIcons.Home
+                                        GAME_MODS -> SystemGlyph.Mods.vector()
+                                        LOGS -> Icons.Default.List
+                                        else -> MiuixIcons.Settings
+                                    } },
                                     floating = navigationStyle == "floating",
                                     backdrop = activeBarBackdrop,
                                     hazeState = activeHazeState,

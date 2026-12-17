@@ -74,6 +74,8 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:2.1.0")
     implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
     implementation("com.github.houbb:opencc4j:1.14.0")
+    implementation("org.tukaani:xz:1.10")
+    implementation("at.yawk.lz4:lz4-java:1.10.3")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")

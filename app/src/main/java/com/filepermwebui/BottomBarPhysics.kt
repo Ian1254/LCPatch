@@ -6,7 +6,9 @@ import kotlin.math.*
  * Folme spring(damping, response): omega = 2 PI / response (unit mass).
  * All geometry is in item-width units; no device-pixel constants are copied.
  */
-internal class BottomBarPhysics(initialPosition: Float) {
+internal class BottomBarPhysics(initialPosition: Float, itemCount: Int = 3) {
+    private val end = itemCount.toDouble()
+    private val lastIndex = itemCount - 1
     internal class Edge(var position: Double, var velocity: Double = 0.0) {
         fun advance(target: Double, damping: Double, response: Double, dt: Double) {
             val omega = 2.0 * PI / response
@@ -43,7 +45,7 @@ internal class BottomBarPhysics(initialPosition: Float) {
         abs(left.velocity) + abs(right.velocity) > 0.001 || abs(trail) > 0.0001
 
     fun snapTo(index: Int) {
-        target=index.coerceIn(0,2).toDouble()
+        target=index.coerceIn(0, lastIndex).toDouble()
         left.position=target; right.position=target+1.0
         left.velocity=0.0; right.velocity=0.0
         dragging=false; trail=0.0; direction=0.0; pointerPosition=target
@@ -51,7 +53,7 @@ internal class BottomBarPhysics(initialPosition: Float) {
 
     fun beginDrag() {
         dragging = true
-        pointerPosition = position.toDouble().coerceIn(0.0, 2.0)
+        pointerPosition = position.toDouble().coerceIn(0.0, lastIndex.toDouble())
         target = pointerPosition
         trail = 0.0
     }
@@ -60,18 +62,18 @@ internal class BottomBarPhysics(initialPosition: Float) {
         // Incremental clamp discards excess travel: reversing at either rim
         // responds on the very next event, even after a long outward drag.
         val previous = pointerPosition
-        pointerPosition = (pointerPosition + delta).coerceIn(0.0, 2.0)
+        pointerPosition = (pointerPosition + delta).coerceIn(0.0, lastIndex.toDouble())
         target = pointerPosition
         val movement = pointerPosition - previous
         if (movement != 0.0) direction = movement
         val speed = movement / elapsedSeconds.coerceIn(0.001f, 0.05f)
         trail = (speed * 0.02).coerceIn(-0.14, 0.14)
-        if (pointerPosition == 0.0 || pointerPosition == 2.0) trail = 0.0
+        if (pointerPosition == 0.0 || pointerPosition == lastIndex.toDouble()) trail = 0.0
     }
 
     fun select(index: Int) {
         dragging = false
-        target = index.coerceIn(0, 2).toDouble()
+        target = index.coerceIn(0, lastIndex).toDouble()
         direction = target - position
         trail = 0.0
         // Retarget without discarding either edge's current velocity.
@@ -109,22 +111,22 @@ internal class BottomBarPhysics(initialPosition: Float) {
         }
         // Only the container walls are hard stops. At either end, the
         // inward-facing edge must remain free to compress and spring back.
-        bound(left, 0.0, 3.0)
-        bound(right, 0.0, 3.0)
+        bound(left, 0.0, end)
+        bound(right, 0.0, end)
         val width = right.position - left.position
         if (width > 1.32 || width < 0.85) {
             val half = width.coerceIn(0.85, 1.32) / 2.0
             // Project width and center together so a wall cannot truncate
             // the minimum width after correcting a compressed capsule.
             val center = ((left.position + right.position) / 2.0)
-                .coerceIn(half, 3.0 - half)
+                .coerceIn(half, end - half)
             left.position = center - half
             right.position = center + half
             val velocity = (left.velocity + right.velocity) / 2.0
             left.velocity = velocity
             right.velocity = velocity
-            bound(left, 0.0, 3.0)
-            bound(right, 0.0, 3.0)
+            bound(left, 0.0, end)
+            bound(right, 0.0, end)
         }
     }
 }
