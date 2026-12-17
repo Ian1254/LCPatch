@@ -92,7 +92,7 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
     return ModResult(placed, skipped, conflicts)
 }
 
-internal fun applyPcMods(store: GameModStore, work: File): ModResult {
+internal fun applyPcMods(store: GameModStore, work: File, disableAll: Boolean = false): ModResult {
     fun root(cmd: String): String {
         val r = RootShell.run(cmd, timeoutMs = 120_000, maxOutputChars = 2 * 1024 * 1024)
         check(r.success && !r.truncated) { r.output.takeLast(180).ifBlank { "無法存取遊戲目錄，請檢查 Root 授權與空間" } }
@@ -103,7 +103,7 @@ internal fun applyPcMods(store: GameModStore, work: File): ModResult {
     check(work.mkdirs())
     val out = File(work, "overlay").apply { mkdirs() }
     try {
-        val enabled = store.list().filter { it.enabled }
+        val enabled = if (disableAll) emptyList() else store.list().filter { it.enabled }
         val inventory = if (enabled.isEmpty()) emptyList() else root(
             "cd $BASE/files && { find UnityCache/Shared -name __data 2>/dev/null; " +
                 "find Assets/Sound/FMODBuilds/Mobile -name '*.bank' 2>/dev/null; true; }"
@@ -121,7 +121,7 @@ internal fun applyPcMods(store: GameModStore, work: File): ModResult {
         val catalog = if (needsCatalog) fetch("com.unity.addressables/catalog_S1.bin").also {
             require(it.length() <= 32L shl 20)
         }.readText(Charsets.ISO_8859_1) else ""
-        val result = prepareModOverlay(store, catalog, inventory, out, File(work, "scratch"), ::fetch)
+        val result = if (disableAll) ModResult(0, 0, 0) else prepareModOverlay(store, catalog, inventory, out, File(work, "scratch"), ::fetch)
         // Install a complete replacement in the game cache. Never edit downloaded game files.
         val next = "$LIVE.next"
         val old = "$LIVE.old"

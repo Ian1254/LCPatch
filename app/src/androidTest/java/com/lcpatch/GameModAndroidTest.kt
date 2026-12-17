@@ -34,14 +34,21 @@ class GameModAndroidTest {
         } finally { dir.deleteRecursively() }
     }
 
-    private fun node(text: String): AccessibilityNodeInfo {
+    private fun node(text: String, clickable: Boolean = false): AccessibilityNodeInfo {
         val end = SystemClock.elapsedRealtime() + 20000
         val seen = linkedSetOf<String>()
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             val label = n.text?.toString()?.trim()
             if (!label.isNullOrEmpty()) {
                 seen.add(label.take(40))
-                if (label == text || label.lines().any { it.trim() == text }) return n
+                if (label == text || label.lines().any { it.trim() == text } || label.startsWith("$text,")) {
+                    if (!clickable) return n
+                    var candidate: AccessibilityNodeInfo? = n
+                    while (candidate != null) {
+                        if (candidate.isClickable) return candidate
+                        candidate = candidate.parent
+                    }
+                }
             }
             for (i in 0 until n.childCount) {
                 val child = n.getChild(i) ?: continue
@@ -62,28 +69,36 @@ class GameModAndroidTest {
         val prefs = context.getSharedPreferences("translations", 0)
         val state = context.getSharedPreferences("app_state", 0)
         val prevRoot = prefs.getBoolean("root_mode", false)
+        val prevMods = state.getBoolean("mods_enabled", false)
         val prevSetup = state.getBoolean("onboarding_done", false)
         val prevPrompts = state.getBoolean("show_update_prompts", true)
         prefs.edit().putBoolean("root_mode", true).commit()
-        state.edit().putBoolean("onboarding_done", true).putBoolean("show_update_prompts", false).commit()
+        state.edit().remove("mods_enabled").putBoolean("onboarding_done", true).putBoolean("show_update_prompts", false).commit()
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         try {
             fun click(label: String) {
-                var n = node(label)
-                while (!n.isClickable) n = n.parent ?: error("無法點擊 $label")
+                val n = node(label, clickable = true)
                 assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 SystemClock.sleep(800)
             }
+            click("設定")
+            click("遊戲模組")
+            assertTrue(state.getBoolean("mods_enabled", false))
             click("模組")
             node("匯入 PC 模組")
             click("設定")
+            click("遊戲模組")
+            assertFalse(state.getBoolean("mods_enabled", true))
             node("運作模式")
+            click("日誌")
+            click("設定")
+            node("遊戲模組")
         } finally {
             activity.finish()
             instrumentation.waitForIdleSync()
             prefs.edit().putBoolean("root_mode", prevRoot).commit()
-            state.edit().putBoolean("onboarding_done", prevSetup).putBoolean("show_update_prompts", prevPrompts).commit()
+            state.edit().putBoolean("mods_enabled", prevMods).putBoolean("onboarding_done", prevSetup).putBoolean("show_update_prompts", prevPrompts).commit()
         }
     }
 }

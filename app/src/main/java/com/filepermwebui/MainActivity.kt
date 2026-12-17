@@ -175,8 +175,11 @@ class MainActivity : ComponentActivity() {
         var navigationStack by rememberSaveable { mutableStateOf(intArrayOf()) }
         var navigationDirection by rememberSaveable { mutableIntStateOf(1) }
         var rootMode by remember { mutableStateOf(translations.rootMode()) }
-        val topPages = if (rootMode) ROOT_TOP_LEVEL_PAGES else TOP_LEVEL_PAGES
-        val pagerState = key(rootMode) {
+        var appliedMods by remember { mutableStateOf(appPrefs.getBoolean("mods_active", false)) }
+        var modsEnabled by remember { mutableStateOf(appPrefs.getBoolean("mods_enabled", appliedMods)) }
+        val modsVisible = rootMode && modsEnabled
+        val topPages = if (modsVisible) ROOT_TOP_LEVEL_PAGES else TOP_LEVEL_PAGES
+        val pagerState = key(modsVisible) {
             rememberPagerState(initialPage = topPages.indexOf(page).coerceAtLeast(0), pageCount = { topPages.size })
         }
         val pagePosition by remember(pagerState) {
@@ -416,10 +419,14 @@ class MainActivity : ComponentActivity() {
         var removeMod by remember { mutableStateOf<GameMod?>(null) }
         var confirmMods by remember { mutableStateOf(false) }
         var modStatus by remember { mutableStateOf(appPrefs.getString("mods_status", null)) }
-        var appliedMods by remember { mutableStateOf(appPrefs.getBoolean("mods_active", false)) }
+        var confirmDisableMods by remember { mutableStateOf(false) }
         val modsBusy = applying || downloadEntryKey != null
         LaunchedEffect(rootMode, page, applying) {
-            if (rootMode && page == GAME_MODS && !applying) {
+            if (rootMode && !applying) {
+                appliedMods = appPrefs.getBoolean("mods_active", false)
+                modsEnabled = appPrefs.getBoolean("mods_enabled", appliedMods)
+            }
+            if (modsVisible && page == GAME_MODS && !applying) {
                 try {
                     gameMods = withContext(Dispatchers.IO) { modStore.list() }
                     modStatus = appPrefs.getString("mods_status", null)
@@ -429,7 +436,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun modTask(stage: String, action: () -> String) {
-            if (!rootMode || localApplying || modsBusy) return
+            if (!modsVisible || localApplying || modsBusy) return
             localApplying = true
             localApplyProgress = ApplyProgress(stage, 0, 0)
             taskState.launchTask {
@@ -447,6 +454,25 @@ class MainActivity : ComponentActivity() {
                 finally { localApplyProgress = null; localApplying = false }
             }
         }
+        fun setModFeature(enabled: Boolean) {
+            if (modsBusy || !rootMode) return
+            if (!enabled && appliedMods) {
+                confirmDisableMods = true
+            } else {
+                appPrefs.edit().putBoolean("mods_enabled", enabled).apply()
+                modsEnabled = enabled
+            }
+        }
+        if (confirmDisableMods) SystemConfirmDialog("關閉遊戲模組", "會關閉遊戲並移除已套用的模組，保留匯入檔與排序。", "關閉",
+            onDismiss = { confirmDisableMods = false }, onConfirm = {
+                confirmDisableMods = false
+                modTask("關閉遊戲模組") {
+                    applyPcMods(modStore, File(cacheDir, "pc-overlay"), disableAll = true)
+                    appPrefs.edit().putBoolean("mods_enabled", false).putBoolean("mods_active", false)
+                        .putString("mods_status", "已移除遊戲中的覆蓋內容，重新套用後生效").apply()
+                    "已關閉遊戲模組"
+                }
+            })
         fun changeMod(mod: GameMod, action: ModAction) = modTask("更新模組") {
             modStore.change(mod.id, action)
             appPrefs.edit().putString("mods_status", "清單已變更，套用後生效").apply()
@@ -940,7 +966,7 @@ class MainActivity : ComponentActivity() {
                                 OverlayDropdownPreference(
                                     title = "運作模式",
                                     items = listOf("無 root", "Root ＋ LSPosed"),
-                                    enabled = !applying && installingEntryKey == null && (!rootMode || (!translationEnabled && !appliedMods)),
+                                    enabled = !applying && installingEntryKey == null && (!rootMode || ((!translationEnabled || activeName == "尚未選擇") && !appliedMods)),
                                     selectedIndex = if (rootMode) 1 else 0,
                                     onSelectedIndexChange = { index ->
                                         translations.setRootMode(index == 1)
@@ -955,8 +981,14 @@ class MainActivity : ComponentActivity() {
                                         refreshCatalog()
                                     }
                                 )
-                                if (rootMode && appliedMods) Text("切換模式前，請先到「模組」停用全部並套用。", Modifier.padding(16.dp))
-                                SystemModeHelp(last=true)
+                                val showModSwitch = rootMode && visiblePage == SETTINGS
+                                SystemModeHelp(last = !showModSwitch)
+                                if (showModSwitch) SwitchPreference(
+                                    title = "遊戲模組",
+                                    summary = if (appliedMods) "關閉會停用已套用的模組" else "在底欄顯示模組管理",
+                                    checked = modsEnabled, enabled = !modsBusy, last = true,
+                                    onCheckedChange = ::setModFeature
+                                )
                             }
                         }
                         when (visiblePage) {
@@ -1011,7 +1043,7 @@ class MainActivity : ComponentActivity() {
                                         onDownload = { navigateTo(DOWNLOAD) }, onApply = ::applySavedPack)
                                 }
                             )
-                            GAME_MODS -> if (rootMode) {
+                            GAME_MODS -> if (modsVisible) {
                                 item {
                                     Card(insideMargin = PaddingValues(18.dp)) {
                                         Text("已啟用 ${gameMods.count { it.enabled }} / ${gameMods.size}", style = MiuixTheme.textStyles.title2)
