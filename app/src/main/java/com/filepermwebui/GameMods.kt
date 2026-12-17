@@ -163,8 +163,11 @@ internal class GameModStore(val root: File) {
 
     fun importPc(name: String, input: InputStream): List<GameMod> {
         val mods = list()
-        val label = name.substringAfterLast('/').take(180)
-        require(mods.none { it.name == label }) { "已有同名模組，請先移除舊版" }
+        val fileName = name.substringAfterLast('/').take(180)
+        val names = mods.mapTo(hashSetOf()) { it.name }
+        var label = fileName
+        var suffix = 2
+        while (label in names) label = "$fileName (${suffix++})"
         val id = UUID.randomUUID().toString()
         val folder = File(root, id)
         check(folder.mkdirs()) { "無法建立模組目錄" }
@@ -172,7 +175,7 @@ internal class GameModStore(val root: File) {
             val source = File(folder, "input.tmp")
             input.saveLimited(source, LIMIT)
             val reader = PcModReader(folder)
-            if (label.endsWith(".bank")) reader.bank(label, source) else reader.archive(source)
+            if (fileName.endsWith(".bank")) reader.bank(fileName, source) else reader.archive(source)
             source.delete()
             require(reader.files > 0) { "找不到相容的 Carra、UnityFS 貼圖或 FMOD 音效" }
             return save(mods + GameMod(id, label, false, reader.kind, reader.files, reader.skipped))

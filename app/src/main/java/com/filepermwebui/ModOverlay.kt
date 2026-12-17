@@ -14,7 +14,7 @@ internal data class ModResult(val placed: Int, val skipped: Int, val conflicts: 
     fun summary() = "已套用 $placed 項，略過 $skipped 項，覆蓋重複項目 $conflicts 筆"
 }
 
-private data class PcTile(val file: File, val group: String, val texture: ModTexture)
+private data class PcTile(val file: File, val group: String, val texture: ModTexture, val mod: String)
 
 internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: List<String>,
                                output: File, scratch: File, fetch: (String) -> File): ModResult {
@@ -38,20 +38,25 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
                     bytes
                 }
                 val texture = requireNotNull(ModTexture.parse(head, length = source.length().toInt()))
-                tiles.add(PcTile(source, source.name.substringBefore('.'), texture))
+                tiles.add(PcTile(source, source.name.substringBefore('.'), texture, mod.id))
             }
         }
     }
     for ((path, source) in banks) source.copyTo(File(output, path))
     val heroes = characterBundle.findAll(catalog).associate { it.groupValues[2] to it.groupValues[1] }
-    val groups = tiles.groupBy { it.group }.mapValues { (_, group) -> group.mapNotNull { it.texture.identity }.toSet() }
+    val uniqueHeroes = tiles.groupBy { it.mod }.mapValues { (_, files) ->
+        files.mapNotNull { it.texture.identity }.distinct().singleOrNull()
+    }
+    val groups = tiles.groupBy { it.mod to it.group }.mapValues { (key, files) ->
+        files.mapNotNull { it.texture.identity }.toSet().ifEmpty { setOfNotNull(uniqueHeroes[key.first]) }
+    }
     val bundles = inventory.mapNotNull { cacheEntry.matchEntire(it) }
     val matches = mutableMapOf<PcTile, MutableList<Pair<String, TextureEntry>>>()
     // Scan only a matching cache group or the two catalog bundles of the same character.
     for (match in bundles) {
         val hero = heroes[match.groupValues[2]]
         val candidates = tiles.filter {
-            it.group == match.groupValues[1] || (hero != null && hero in groups.getValue(it.group))
+            it.group == match.groupValues[1] || (hero != null && hero in groups.getValue(it.mod to it.group))
         }
         if (candidates.isEmpty()) continue
         val bundle = UnityModBundle.open(fetch(match.value), scratch)
@@ -66,7 +71,9 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
     }
     val selected = linkedMapOf<Pair<String, TextureEntry>, PcTile>()
     for (pc in tiles) {
-        val target = matches[pc]?.singleOrNull()
+        val options = matches[pc].orEmpty()
+        val pathId = pc.file.name.substringAfter('.').substringBefore('.').toLong()
+        val target = options.singleOrNull { it.second.id == pathId } ?: options.singleOrNull()
         if (target == null) skipped++
         else if (selected.put(target, pc) != null) conflicts++
     }
@@ -96,19 +103,21 @@ internal fun applyPcMods(store: GameModStore, work: File): ModResult {
     check(work.mkdirs())
     val out = File(work, "overlay").apply { mkdirs() }
     try {
-        val enabled = store.list().any { it.enabled }
-        val inventory = if (!enabled) emptyList() else root(
+        val enabled = store.list().filter { it.enabled }
+        val inventory = if (enabled.isEmpty()) emptyList() else root(
             "cd $BASE/files && { find UnityCache/Shared -name __data 2>/dev/null; " +
                 "find Assets/Sound/FMODBuilds/Mobile -name '*.bank' 2>/dev/null; true; }"
         ).lines()
         fun fetch(path: String): File {
             require(cacheEntry.matches(path) || path == "com.unity.addressables/catalog_S1.bin")
-            val local = File(work, "source")
+            val sourceKey = cacheEntry.matchEntire(path)?.groupValues?.get(2) ?: "catalog"
+            val local = File(work, sourceKey)
+            if (local.isFile) return local
             local.writeBytes(byteArrayOf())
             root("cat ${quote("$BASE/files/$path")} > ${quote(local.absolutePath)}")
             return local
         }
-        val needsCatalog = store.list().any { it.enabled && it.kind != "FMOD" }
+        val needsCatalog = enabled.any { it.kind != "FMOD" }
         val catalog = if (needsCatalog) fetch("com.unity.addressables/catalog_S1.bin").also {
             require(it.length() <= 32L shl 20)
         }.readText(Charsets.ISO_8859_1) else ""

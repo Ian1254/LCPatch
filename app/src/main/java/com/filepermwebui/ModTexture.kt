@@ -9,10 +9,11 @@ internal data class ModTexture(val name: String, val width: Int, val height: Int
         val m = atlas.matchEntire(name) ?: return name
         return "${m.groupValues[1]}/${m.groupValues[2]}"
     }
-    val identity: String? get() = identityAtlas.find(name)?.groupValues?.get(1)
+    val identity: String? get() = (identityAtlas.find(name) ?: portrait.find(name))?.groupValues?.get(1)
 
     companion object {
         private val atlas = Regex("""(sactx-\d+-\d+x\d+)-[^-]+-(.+)-[a-fA-F0-9]{8}""")
+        private val portrait = Regex("""^(1\d{4})(?:_(?:normal|gacksung)|\d{2}$)""")
         private val identityAtlas = Regex("""^sactx-\d+-\d+x\d+-[^-]+-(1\d{4,5})_""")
 
         fun parse(bytes: ByteArray, mobile: Boolean = false, length: Int = bytes.size): ModTexture? {

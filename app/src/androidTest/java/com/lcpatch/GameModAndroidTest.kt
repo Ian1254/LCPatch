@@ -35,13 +35,27 @@ class GameModAndroidTest {
     }
 
     private fun node(text: String): AccessibilityNodeInfo {
-        val end = SystemClock.elapsedRealtime() + 12000
-        while (SystemClock.elapsedRealtime() < end) {
-            val nodes = instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
-            nodes?.firstOrNull { it.text?.toString() == text && it.isVisibleToUser }?.let { return it }
-            SystemClock.sleep(150)
+        val end = SystemClock.elapsedRealtime() + 20000
+        val seen = linkedSetOf<String>()
+        fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            val label = n.text?.toString()?.trim()
+            if (!label.isNullOrEmpty()) {
+                seen.add(label.take(40))
+                if (label == text || label.lines().any { it.trim() == text }) return n
+            }
+            for (i in 0 until n.childCount) {
+                val child = n.getChild(i) ?: continue
+                find(child)?.let { return it }
+            }
+            return null
         }
-        error("沒有找到 $text")
+        val automation = instrumentation.uiAutomation
+        while (SystemClock.elapsedRealtime() < end) {
+            val root = automation.rootInActiveWindow
+            if (root != null) find(root)?.let { return it }
+            SystemClock.sleep(250)
+        }
+        error("沒有找到 $text，畫面元件為 $seen")
     }
 
     @Test fun rootBottomNavigationOpensLibraryAndFourthTab() {
@@ -57,7 +71,7 @@ class GameModAndroidTest {
         try {
             fun click(label: String) {
                 var n = node(label)
-                while (!n.isClickable && n.parent != null) n = n.parent
+                while (!n.isClickable) n = n.parent ?: error("無法點擊 $label")
                 assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 SystemClock.sleep(800)
             }

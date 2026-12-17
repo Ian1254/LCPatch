@@ -1,7 +1,7 @@
 # libxposed reads this entry class from META-INF/xposed/java_init.list.
 -keep class com.lcpatch.ModernModule { *; }
--keep class net.jpountz.lz4.LZ4JavaSafe* { *; }
--keep class net.jpountz.lz4.LZ4JavaSafeFastDecompressor { *; }
+# LZ4Factory selects both compressor classes and the decoder by name.
+-keep class net.jpountz.lz4.LZ4*JavaSafe* { *; }
 
 # Android creates these components from the manifest.
 -keep class com.lcpatch.ModernApp { *; }
