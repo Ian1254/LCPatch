@@ -1276,21 +1276,23 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         if (topLevelScreen) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                SystemBottomNavigation(
-                                    index = pagerState.currentPage,
-                                    labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
-                                    icons = topPages.map { when (it) {
-                                        OVERVIEW -> MiuixIcons.Home
-                                        GAME_MODS -> SystemGlyph.Mods.vector()
-                                        LOGS -> Icons.Default.List
-                                        else -> MiuixIcons.Settings
-                                    } },
-                                    floating = navigationStyle == "floating",
-                                    backdrop = activeBarBackdrop,
-                                    hazeState = activeHazeState,
-                                    targetIndex = topNavigationTarget,
-                                    onSelected = { index -> topPages.getOrNull(index)?.let(::navigateTo) }
-                                )
+                                key(modsVisible) {
+                                    SystemBottomNavigation(
+                                        index = pagerState.currentPage,
+                                        labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
+                                        icons = topPages.map { when (it) {
+                                            OVERVIEW -> MiuixIcons.Home
+                                            GAME_MODS -> SystemGlyph.Mods.vector()
+                                            LOGS -> Icons.Default.List
+                                            else -> MiuixIcons.Settings
+                                        } },
+                                        floating = navigationStyle == "floating",
+                                        backdrop = activeBarBackdrop,
+                                        hazeState = activeHazeState,
+                                        targetIndex = topNavigationTarget,
+                                        onSelected = { index -> topPages.getOrNull(index)?.let(::navigateTo) }
+                                    )
+                                }
                             }
                         }
                     }

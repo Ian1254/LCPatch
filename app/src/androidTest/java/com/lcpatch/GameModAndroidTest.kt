@@ -38,6 +38,7 @@ class GameModAndroidTest {
         val end = SystemClock.elapsedRealtime() + 20000
         val seen = linkedSetOf<String>()
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (!n.refresh()) return null
             val label = n.text?.toString()?.trim()
             if (!label.isNullOrEmpty()) {
                 seen.add(label.take(40))
@@ -91,6 +92,17 @@ class GameModAndroidTest {
             click("遊戲模組")
             assertFalse(state.getBoolean("mods_enabled", true))
             node("運作模式")
+            // The previous fourth tab must be gone before the next action.
+            val tabs = mutableListOf<String>()
+            fun collect(n: AccessibilityNodeInfo) {
+                if (!n.refresh()) return
+                if (n.isClickable && n.text?.toString() in listOf("概觀", "模組", "日誌", "設定")) {
+                    tabs.add(n.text.toString())
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it) }
+            }
+            collect(requireNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+            assertFalse("停用後仍有模組分頁：$tabs", "模組" in tabs)
             click("日誌")
             click("設定")
             node("遊戲模組")
