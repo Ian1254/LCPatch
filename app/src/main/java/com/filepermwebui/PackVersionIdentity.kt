@@ -70,6 +70,13 @@ internal fun directoryPackIdentity(directory: File): String = contentPackIdentit
             file.relativeTo(directory).invariantSeparatorsPath to digest.digest().joinToString("") {"%02x".format(it)}
         }.toList())
 
+/** Match the downloaded Root pack's identity without modifying its metadata or bytes. */
+internal fun readRootPackSourceVersion(directory: File): String {
+    val metadata = File(directory, ".lcpatch-upstream.json").takeIf { it.isFile && it.length() < 8192 }?.readText()
+    val coverage = File(directory, "Localize/cn/.lcpatch-coverage.txt").takeIf { it.isFile && it.length() < 8192 }?.readText()
+    return installedPackVersion(metadata, coverage) ?: directoryPackIdentity(directory)
+}
+
 private fun manifestVersion(text: String): String? {
     if(text.length>8192) return null
     validPackVersion(text)?.let {return it}

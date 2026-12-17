@@ -28,6 +28,7 @@ class TranslationApplyService : Service() {
         const val EXTRA_NOTIFICATION_PACK = "pack_path"
         private const val ACTION_APPLY = "com.lcpatch.APPLY_NATIVE_OVERLAY"
         private const val EXTRA_PACK_PATH = "pack_path"
+        private const val EXTRA_MODE = "patch_mode"
         private const val CHANNEL_ID = "lcpatch_translation_apply"
         private const val RESULT_CHANNEL_ID = "lcpatch_translation_result"
         private const val PROGRESS_ID = 12401
@@ -89,6 +90,7 @@ class TranslationApplyService : Service() {
             val intent = Intent(context, TranslationApplyService::class.java).apply {
                 action = ACTION_APPLY
                 putExtra(EXTRA_PACK_PATH, packPath)
+                putExtra(EXTRA_MODE, PatchModeStore(context).read().name)
             }
             try { context.startForegroundService(intent) } catch (error: Exception) {
                 BackgroundApplyState.finish(error.message ?: "無法啟動套用", true)
@@ -167,15 +169,17 @@ class TranslationApplyService : Service() {
             var resultDetail = ""
             try {
                 val repository = TranslationRepository(this@TranslationApplyService)
+                check(intent.getStringExtra(EXTRA_MODE) == repository.patchMode().name) { "執行模式已變更，請重新套用" }
                 check(!repository.rootMode()) {
-                    "目前不是 Stellar 無 Root 模式"
+                    "目前不是 Stellar 或容器模式"
                 }
                 val entry = repository.downloaded().firstOrNull { it.path == packPath }
                     ?: error("找不到指定的已下載漢化包")
                 repository.apply(entry, nativeProgress = { done, count ->
                     reportProgress(done, count)
                 }, progress = { value -> BackgroundApplyState.progress(value) })
-                resultDetail = "已寫入 $completed / $total 個 JSON；可以切回原本的遊戲"
+                resultDetail = if (repository.patchMode() == PatchMode.CONTAINER) "容器漢化已準備完成，可啟動容器遊戲"
+                    else "已寫入 $completed / $total 個 JSON；可以切回原本的遊戲"
                 LogRepository.append(this@TranslationApplyService, "INFO",
                     "translation.background_applied", resultDetail)
             } catch (error: CancellationException) {

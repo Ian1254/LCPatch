@@ -709,7 +709,7 @@ internal fun preferenceGlyph(title: String): SystemGlyph? = when {
     var details by remember { mutableStateOf(false) }
     SystemArrowPreference("運作方式說明",last=last,onClick={details=true})
     if(details) SystemModal("運作方式說明",{details=false}) {
-        Text("Root 模式透過模組載入；離開 Root 模式前請先停用模組漢化。無 Root 模式直接覆蓋語言文件，須安裝並授權 Stellar。",
+        Text("Root 模式透過模組載入；離開 Root 模式前請先停用模組漢化。無 Root 模式直接覆蓋語言文件，須安裝並授權 Stellar。容器模式免 Root 與 Stellar，漢化與遊戲在 App 私有空間運行；請同步遊戲並從 LCPatch 啟動。容器模式切換前也須先停用漢化。",
             Modifier.padding(horizontal=24.dp,vertical=8.dp),fontSize=14.sp,lineHeight=22.sp)
         SystemDialogDone({details=false})
     }
@@ -768,7 +768,7 @@ internal fun groupLogEventsByDate(events: List<LogEvent>,zone: java.time.ZoneId)
 
 internal data class OverviewUiState(
     val name: String, val script: String, val language: String, val enabled: Boolean,
-    val rootMode: Boolean, val gameInstalled: Boolean, val gameVersion: String, val busy: Boolean,
+    val mode: PatchMode, val gameInstalled: Boolean, val gameVersion: String, val busy: Boolean,
     val scopeStatus: String, val rootStatus: String, val loadStatus: String,
     val ready: Boolean, val fontReady: Boolean, val jsonFiles: Int, val coverage: String, val packVersion: String? = null,
     val loadReady: Boolean = false, val checkingRuntime: Boolean = false
@@ -782,7 +782,7 @@ internal data class OverviewUiState(
     downloadedUpdate: DownloadedTranslation? = null, onApplyUpdate: (DownloadedTranslation) -> Unit = {}) {
     val selected = state.name != "尚未選擇"
     SystemCard {
-        if(state.rootMode) SystemSwitchPreference("啟用漢化", checked = state.enabled,
+        if(state.mode.fullTranslation) SystemSwitchPreference("啟用漢化", checked = state.enabled,
             enabled = !state.busy, onCheckedChange = onEnabled)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Box(Modifier.fillMaxWidth()) {
@@ -799,7 +799,7 @@ internal data class OverviewUiState(
                     }
                     if (selected || workProgress != null || waitingForGame) {
                         Spacer(Modifier.width(12.dp))
-                        val healthy=state.enabled && (!state.rootMode || state.ready && state.fontReady)
+                        val healthy=state.enabled && (!state.mode.fullTranslation || state.ready && state.fontReady)
                         val loading = workProgress != null || waitingForGame || (state.enabled && state.checkingRuntime)
                         SystemStatusLabel(
                             text = when {
@@ -883,12 +883,17 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
     onRequestRoot: () -> Unit, onAuthorize: () -> Unit, loadAction: String) {
     var showDetails by remember { mutableStateOf(false) }
     var translationDetails by remember {mutableStateOf(false)}
-    val authorized = if (state.rootMode) state.scopeStatus == "已啟用" && state.rootStatus == "已授權" else state.loadReady
+    val environmentTitle = when (state.mode) {
+        PatchMode.ROOT_LSPOSED -> "環境與權限"
+        PatchMode.STELLAR_NATIVE -> "Stellar 與權限"
+        PatchMode.CONTAINER -> "容器與遊戲"
+    }
+    val authorized = if (state.mode == PatchMode.CONTAINER) state.loadReady else if (state.mode.fullTranslation) state.scopeStatus == "已啟用" && state.rootStatus == "已授權" else state.loadReady
     SystemCard {
-        SystemArrowPreference(if (state.rootMode) "環境與權限" else "Stellar 與權限",
+        if (state.mode != PatchMode.CONTAINER) SystemArrowPreference(environmentTitle,
             authorization = authorized, onClick = {
                 showDetails = true
-                if(state.rootMode) { onCheckScope();onRequestRoot() }
+                if(state.mode == PatchMode.ROOT_LSPOSED) { onCheckScope();onRequestRoot() }
             })
         SystemArrowPreference("漢化詳情",last=true,onClick={translationDetails=true})
     }
@@ -896,14 +901,14 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("遊戲版本：${state.gameVersion}", fontSize = 14.sp)
             Text("遊戲語言請設為「${state.language}」", fontSize = 14.sp)
-            if (state.rootMode) {
+            if (state.mode.fullTranslation) {
                 Text("已準備 ${state.jsonFiles} 個文字資源；${if (state.fontReady) "字型已準備" else "字型尚未準備"}", fontSize = 14.sp)
                 Text(state.coverage, fontSize = 13.sp, lineHeight = 20.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
             } else Text("${packVersionLabel(state.packVersion)}；${if(state.enabled) "已套用" else "尚未套用"}", fontSize = 14.sp)
         }
         SystemDialogDone({ translationDetails = false })
     }
-    if (showDetails) SystemModal(if (state.rootMode) "環境與權限" else "Stellar 與權限", { showDetails = false }) {
+    if (showDetails) SystemModal(environmentTitle, { showDetails = false }) {
         SystemEnvironmentDialogBody(state,onAuthorize,loadAction) { showDetails=false }
     }
 }
@@ -912,12 +917,12 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
     onAuthorize: ()->Unit,loadAction: String,onClose: ()->Unit) {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Limbus Company  ${state.gameVersion}", fontSize = 14.sp)
-            if(state.rootMode) {
+            if(state.mode == PatchMode.ROOT_LSPOSED) {
                 Text("模組作用域：${state.scopeStatus}",fontSize=14.sp)
                 Text("Root 權限：${state.rootStatus}",fontSize=14.sp)
             } else Text(state.loadStatus,fontSize=14.sp)
         }
-        if(!state.rootMode) Box(Modifier.fillMaxWidth().padding(horizontal=24.dp,vertical=8.dp)) {
+        if(state.mode != PatchMode.ROOT_LSPOSED) Box(Modifier.fillMaxWidth().padding(horizontal=24.dp,vertical=8.dp)) {
             SystemSecondaryButton(loadAction,onAuthorize,Modifier.fillMaxWidth(),enabled=!state.busy)
         }
         SystemDialogDone(onClose)

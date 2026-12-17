@@ -258,7 +258,7 @@ class AutomaticLlcPreparationTest {
 }
 
 private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", "日本語", true,
-    true, true, "1.119.0", false, "已啟用", "已授權", "已連接", true, true, 2383, "PC 翻譯與目前漢化一致", "2026111401")
+    PatchMode.ROOT_LSPOSED, true, "1.119.0", false, "已啟用", "已授權", "已連接", true, true, 2383, "PC 翻譯與目前漢化一致", "2026111401")
 
 @PreviewTest @Preview(name="DownloadedApplyProgressDark",widthDp=375,heightDp=600)
 @Composable fun DownloadedApplyProgressDark() = SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
@@ -283,7 +283,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 
 @Composable private fun ShizukuFlowFixture(dark: Boolean, writing: Boolean) = SystemUiTheme(SystemUiStyle.HyperOS4, if(dark) "dark" else "light") {
     val progress=if(writing) ApplyProgress("正在寫入語言資源", 1100, 3838) else null
-    val state=sampleOverview.copy(rootMode=false,enabled=writing,busy=writing,loadStatus="Stellar · 已授權",loadReady=true)
+    val state=sampleOverview.copy(mode=PatchMode.STELLAR_NATIVE,enabled=writing,busy=writing,loadStatus="Stellar · 已授權",loadReady=true)
     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
         SystemTranslationPanel(state, {}, {}, {}, progress, waitingForGame=!writing)
         SystemDownloadedPackCard("零協會漢化", "2026111401", applied = writing)
@@ -299,7 +299,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 
 @Composable private fun AuthorizationStatesFixture(dark: Boolean) = SystemUiTheme(SystemUiStyle.HyperOS4,if(dark) "dark" else "light") {
     Column(Modifier.background(MiuixTheme.colorScheme.surface).padding(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        val state=sampleOverview.copy(name="日文字形漢化（日本語）",rootMode=false,packVersion="v1.119.0",loadReady=false)
+        val state=sampleOverview.copy(name="日文字形漢化（日本語）",mode=PatchMode.STELLAR_NATIVE,packVersion="v1.119.0",loadReady=false)
         SystemTranslationPanel(state.copy(enabled=false),{},{},{})
         SystemEnvironmentPanel(state,{},{},{},"授權 Stellar")
         SystemTranslationPanel(state.copy(enabled=true),{},{},{})

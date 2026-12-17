@@ -1,6 +1,6 @@
 # LCPatch
 
-LCPatch 是供 Android ARM64 裝置使用的 Limbus Company 漢化管理器，支援無 Root 原生語言文件覆蓋，以及 Root／LSPosed 的本地化重導與中文字型載入。
+LCPatch 是供 Android ARM64 裝置使用的 Limbus Company 漢化管理器，支援 Stellar 無 Root 原生語言文件覆蓋、容器（免 Root），以及 Root／LSPosed 的本地化重導與中文字型載入。
 
 ## 下載與版本
 
@@ -14,6 +14,7 @@ LCPatch 是供 Android ARM64 裝置使用的 Limbus Company 漢化管理器，�
 - Android 9（API 28）以上，ARM64（`arm64-v8a`）裝置。
 - 已安裝 Limbus Company，並下載所選的遊戲語言資源。
 - 無 Root：使用 [Stellar](https://github.com/roro2239/Stellar)，開啟其 **Shizuku 相容層**。
+- 容器（免 Root）：內建 VirtualApp，獨立運行遊戲，無須 Stellar；尚未完成實機驗證。
 - Root：Root 權限與支援 libxposed API 102 的 LSPosed 環境。
 
 Stellar 是外部服務管理器。LCPatch 透過其官方 Shizuku 相容層連線及授權。請啟動 Stellar，並保持相容層開啟。
@@ -24,7 +25,7 @@ Stellar 使用方式與相容層開關見 [官方說明](https://github.com/roro
 
 1. 安裝並透過 ADB／無線偵錯啟動 [Stellar](https://github.com/roro2239/Stellar/releases/latest)，確認「Shizuku 相容層」已開啟。
 2. 在遊戲內切換至日本語或 한국어，完成對應語言資源下載。
-3. 在 LCPatch 選擇「無 Root」，由概觀的「Stellar 與權限」確認 Stellar 已連線並授予 LCPatch 權限。
+3. 在 LCPatch 選擇「無 Root（Stellar）」，由概觀的「Stellar 與權限」確認 Stellar 已連線並授予 LCPatch 權限。
 4. 在「設定 → 漢化」選擇對應的覆蓋語言；下載無 Root 專用漢化，或匯入包含 `Localize/jp`／`Localize/kr` 的 ZIP。
 5. 下載完成直接開始套用。要切換或重新套用已下載的漢化，點選概觀上的漢化包名稱。下載頁顯示各處理階段的進度。
 6. 從概觀啟動遊戲時，可建立待套用通知；遊戲顯示標題畫面後，點擊整張通知再次套用。
@@ -32,6 +33,15 @@ Stellar 使用方式與相容層開關見 [官方說明](https://github.com/roro
 無 Root 來源為 [pzwboy/LocalizeLimbusCompanyForAndroid](https://github.com/pzwboy/LocalizeLimbusCompanyForAndroid)，使用來源提供的相近漢字替換，支援日語與韓語語言文件。
 
 原生套用逐檔寫入 `files/Assets/Resources_moved/Localize/jp` 或 `kr`。遊戲或語言資源更新後，如內容被覆寫，可重新套用。
+
+## 容器（免 Root）使用方式
+
+1. 在設定或引導頁選擇「容器（免 Root）」。
+2. 在概觀「容器與遊戲」按「同步遊戲」，匯入裝置已安裝的 Limbus Company（含 split APK）。
+3. 下載零協會／OurPlay 漢化，或匯入本地 ZIP；套用後從 LCPatch 按「啟動遊戲」。容器遊戲與桌面原版遊戲的資料獨立。
+4. 可使用 PUA、角色名稱補齊、繁簡轉換、自訂字型及 jp／kr／en 覆蓋。離開已啟用漢化的容器模式前，先停用漢化。
+
+漢化存於 App 私有空間 `container-runtime/packs/`；活躍內容與字型位於 `container-runtime/Localize/cn/`，原生記錄為 `container-runtime/lcpatch-native.log`。尚未完成實機驗證，Google 登入與 16KB 裝置相容性待確認，詳見 [容器架構與限制](docs/container-rootless.md)。
 
 ## Root／LSPosed 使用方式
 
@@ -44,7 +54,7 @@ Stellar 使用方式與相容層開關見 [官方說明](https://github.com/roro
 
 「下載漢化」也提供 **OurPlay 神人漢化**。按「下載並套用」後，LCPatch 會從 OurPlay 取得社群版，並使用零協會文字檔對應遊戲資源。無法可靠對應的文字會保留零協會翻譯。
 
-PUA 編碼、繁簡轉換、自訂 TTF／OTF 字型與 English 覆蓋僅提供給 Root 模式。繁簡轉換位於「設定 → 漢化」，直接處理目前套用的內容，保留原本啟用／停用狀態；刪除下載包後仍可處理已安裝內容。
+PUA 編碼、繁簡轉換、自訂 TTF／OTF 字型與 English 覆蓋提供給 Root 與容器模式。繁簡轉換位於「設定 → 漢化」，直接處理目前套用的內容，保留原本啟用／停用狀態；刪除下載包後仍可處理已安裝內容。
 
 「環境與權限」顯示模組作用域與 Root 授權狀態，實際文字與字型效果可進入遊戲確認。native 核心會在執行時驗證遊戲入口。
 
@@ -64,10 +74,10 @@ PUA 編碼、繁簡轉換、自訂 TTF／OTF 字型與 English 覆蓋僅提供�
 
 ## 資料位置
 
-| 內容 | Root 模式 | 無 Root 模式 |
-| --- | --- | --- |
-| 已下載漢化 | `/sdcard/LCPatch/漢化/<名稱>/` | App 私有空間 `translations/packs/<名稱>/` |
-| 遊戲讀取內容 | 遊戲 `cache/Localize/cn/` | 遊戲 `files/Assets/Resources_moved/Localize/jp/` 或 `kr/` |
+| 內容 | Root 模式 | 無 Root（Stellar） | 容器（免 Root） |
+| --- | --- | --- | --- |
+| 已下載漢化 | `/sdcard/LCPatch/漢化/<名稱>/` | App 私有空間 `translations/packs/<名稱>/` | App 私有空間 `container-runtime/packs/<名稱>/` |
+| 遊戲讀取內容 | 遊戲 `cache/Localize/cn/` | 遊戲 `files/Assets/Resources_moved/Localize/jp/` 或 `kr/` | App 私有空間 `container-runtime/Localize/cn/` |
 
 Root 的遊戲目錄位於 `/sdcard/Android/data/com.ProjectMoon.LimbusCompany/`，自訂字型位於 `/sdcard/LCPatch/字體/`，也可透過 App 字型設定選取。
 
@@ -95,7 +105,7 @@ CI 從原始碼建立 native 核心，執行測試、Release lint 與介面預�
 
 ## 授權與第三方元件
 
-LCPatch 原始碼採 Apache License 2.0。主要使用 Dobby、Compose Miuix、opencc4j、libxposed、Shizuku API／provider（用於 Stellar 相容層）及 AndroidX／Jetpack Compose；詳細授權見 [NOTICE](NOTICE)。Stellar 管理器為另行安裝的外部程式。
+LCPatch 原始碼採 Apache License 2.0。容器引擎保留各檔案的上游授權聲明，不由此 Apache-2.0 授權重新授權。主要使用 VirtualApp、Dobby、Compose Miuix、opencc4j、libxposed、Shizuku API／provider（用於 Stellar 相容層）及 AndroidX／Jetpack Compose；詳細授權見 [NOTICE](NOTICE)。Stellar 管理器為另行安裝的外部程式。
 
 內建字型以 Sarasa Gothic SC Bold 1.0.29 為基礎，包含 3,912 字 BMP PUA 映射。字型依 SIL Open Font License 1.1 散布，LCPatch PUA 映射為 CC0 1.0；來源、修改說明與授權文件保留在專案中。遊戲圖像與第三方翻譯內容不屬於 LCPatch 的 Apache-2.0 授權範圍。
 

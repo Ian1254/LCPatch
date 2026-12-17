@@ -163,6 +163,29 @@ internal class GameDiagnosticCollector(private val run: (DiagnosticRequest) -> R
         """.trimIndent()
     }
 
+    fun collect(mode: PatchMode, containerLog: java.io.File): List<DiagnosticSection> {
+        if (mode != PatchMode.CONTAINER) return collect(mode == PatchMode.ROOT_LSPOSED)
+        val now = Instant.now().toString()
+        val native = try {
+            if (!containerLog.isFile) DiagnosticSection(sources[1], DiagnosticStatus.NO_MATCH, now, "尚無容器原生記錄")
+            else {
+                val limit = 96 * 1024
+                val raw = java.io.RandomAccessFile(containerLog, "r").use { file ->
+                    file.seek((file.length() - limit).coerceAtLeast(0))
+                    val bytes = ByteArray((file.length() - file.filePointer).coerceAtMost(limit.toLong()).toInt())
+                    file.readFully(bytes)
+                    bytes.toString(Charsets.UTF_8)
+                }
+                DiagnosticSection(sources[1], if (containerLog.length() > limit) DiagnosticStatus.TRUNCATED else DiagnosticStatus.COLLECTED,
+                    now, "App 私有空間的容器原生記錄", raw)
+            }
+        } catch (error: Exception) {
+            DiagnosticSection(sources[1], DiagnosticStatus.UNAVAILABLE, now, error.message.orEmpty())
+        }
+        return sources.map { if (it == sources[1]) native else
+            DiagnosticSection(it, DiagnosticStatus.SKIPPED, now, "容器模式不要求 Root 或 Stellar 權限") }
+    }
+
     fun collect(rootMode: Boolean): List<DiagnosticSection> {
         val now = Instant.now().toString()
         if (!rootMode) return sources.map { DiagnosticSection(it, DiagnosticStatus.SKIPPED, now, "無 root 模式未要求 Root 權限；未取得其他 App 的系統記錄。") }

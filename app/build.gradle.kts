@@ -59,6 +59,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":virtualapp"))
+    compileOnly(project(":platform-stubs"))
     // Stellar's official compatibility layer implements this protocol. This is
     // the client SDK only: installing Shizuku Manager is not required.
     implementation("dev.rikka.shizuku:api:13.1.5")

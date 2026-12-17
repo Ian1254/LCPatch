@@ -1,0 +1,17 @@
+Repository: https://github.com/ServenScorpion/VirtualApp.git
+Revision: ae7c4275096b6614fa1aa7befe326630fd3f8833
+Vendored by: scripts/vendor_virtualapp.sh
+
+Only the upstream lib module and root Gradle config files are copied.
+The demo app module is intentionally excluded.
+
+LCPatch import:
+Source snapshot: BYBUS/BYBUS-HEAD supplied locally on 2026-12-04.
+This is the BYBUS-modified tree, not a pristine copy of the pinned revision.
+Local integration changes: host-scoped Gradle configuration, LCPatch manifest
+prefixes, SDK 37 / min 28 / target 35, Java 17, NDK 27.2.12479018,
+arm64-v8a only, 16 KB flexible page sizes, legacy JNI packaging, and removal
+of the obsolete AGP native-transform task hook. The original root build.gradle
+and settings.gradle are retained for provenance and are not applied by LCPatch.
+SDK 37 compatibility: FingerprintManagerStub uses the stable "fingerprint"
+binder service name instead of the removed Context.FINGERPRINT_SERVICE constant.

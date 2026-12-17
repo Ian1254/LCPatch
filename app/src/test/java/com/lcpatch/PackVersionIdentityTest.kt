@@ -9,6 +9,45 @@ import java.util.zip.ZipOutputStream
 import java.util.zip.ZipFile
 
 class PackVersionIdentityTest {
+    @Test fun legacyContentIdentityIsCheckedBeforePuaConversionWithoutChangingTheDownload() {
+        val root = Files.createTempDirectory("legacy-root-source").toFile()
+        try {
+            val source = File(root, "download")
+            val json = File(source, "Localize/cn/JP_Test.JSON").apply {
+                parentFile!!.mkdirs()
+                writeText("""{"text":"一"}""")
+            }
+            val original = json.readBytes()
+            val expected = directoryPackIdentity(source)
+            val snapshot = File(root, "staging")
+            source.copyRecursively(snapshot)
+            val verified = readRootPackSourceVersion(snapshot)
+            requireSourcePackVersion(expected, verified)
+
+            val converter = PuaConverter.parse(listOf("U+4E00 一 -> U+E000 "))
+            val stagedJson = File(snapshot, "Localize/cn/JP_Test.JSON")
+            stagedJson.writeText(converter.convert(stagedJson.readText(), toPua = true))
+            assertNotEquals(verified, directoryPackIdentity(snapshot))
+            assertEquals(expected, verified)
+            assertEquals(expected, readRootPackSourceVersion(source))
+            assertArrayEquals(original, json.readBytes())
+            assertFalse(File(source, ".lcpatch-upstream.json").exists())
+            assertFalse(File(source, ".lcpatch-pua").exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun legacyCoverageVersionUsesTheSameEvidenceAsTheDownloadedList() {
+        val root = Files.createTempDirectory("legacy-root-coverage").toFile()
+        try {
+            File(root, "Localize/cn/JP_Test.json").apply { parentFile!!.mkdirs(); writeText("[]") }
+            File(root, "Localize/cn/.lcpatch-coverage.txt").writeText(
+                "零協會完整資源與劇情角色名稱已自動整理\n來源：https://github.com/LocalizeLimbusCompany/LocalizeLimbusCompany/releases/download/2026111901/pack.zip")
+            assertEquals("2026111901", readRootPackSourceVersion(root))
+            requireSourcePackVersion("2026111901", readRootPackSourceVersion(root))
+            assertFalse(File(root, ".lcpatch-upstream.json").exists())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun appliedContentIdentityTakesPrecedenceOverTheReferenceRelease() {
         val identity = "sha256:${"a".repeat(64)}"
         val metadata = """{"schema":1,"content_id":"$identity"}"""

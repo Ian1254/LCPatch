@@ -253,7 +253,10 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(downloadedPacks) {
             packDeleteSelection=ArrayList(packDeleteSelection.filter {path -> downloadedPacks.any {it.path==path}})
         }
-        var rootMode by remember { mutableStateOf(translations.rootMode()) }
+        var mode by remember { mutableStateOf(translations.patchMode()) }
+        var containerStatus by remember { mutableStateOf<ContainerStatus?>(null) }
+        var containerChecking by remember { mutableStateOf(false) }
+        var containerRevision by remember { mutableIntStateOf(0) }
         var stellarStatus by remember { mutableStateOf(NativeStorageClient.status(this@MainActivity)) }
         var activeName by remember { mutableStateOf(translations.activeName()) }
         var activeScript by remember { mutableStateOf(translations.activeScript()) }
@@ -263,7 +266,7 @@ class MainActivity : ComponentActivity() {
         var targetLanguage by remember { mutableStateOf(translations.targetLanguage()) }
         var fontName by remember { mutableStateOf(translations.fontName()) }
         var activePackRevision by remember { mutableIntStateOf(0) }
-        var runtimeInspection by remember(rootMode, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
+        var runtimeInspection by remember(mode, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
             mutableStateOf(RuntimeInspection())
         }
         val scopeStatus by ModernApp.scopeStatus.collectAsState()
@@ -368,17 +371,29 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        LaunchedEffect(revision) {
+        // Capture independently: new events notify the observer and restart the read effect.
+        LaunchedEffect(refreshingLogs) {
+            if (!refreshingLogs) return@LaunchedEffect
             try {
-                events = withContext(Dispatchers.IO) { logs.read() }
-                refreshingLogs = false
+                withContext(Dispatchers.IO) { CrashDiagnostics.capture(this@MainActivity, force = true) }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val requested = refreshingLogs
+                taskState.error("重新收集診斷失敗：${error.message}")
+            } finally {
                 refreshingLogs = false
-                if (requested) taskState.error("重新整理日誌失敗：${error.message}")
-                else android.util.Log.w("LCPatch", "Unable to read logs", error)
+            }
+        }
+        LaunchedEffect(revision, refreshingLogs) {
+            if (refreshingLogs) return@LaunchedEffect
+            try {
+                events = withContext(Dispatchers.IO) { logs.read() }
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Logging another event here would trigger the same failing observer again.
+                android.util.Log.w("LCPatch", "Unable to read logs", error)
+                taskState.info("無法讀取日誌：${error.message}")
             }
         }
         val game = remember(resumeRevision) { gameInfo() }
@@ -396,7 +411,8 @@ class MainActivity : ComponentActivity() {
             refreshActivePack()
             onDispose { stopObserving() }
         }
-        DisposableEffect(Unit) {
+        DisposableEffect(mode) {
+            if (mode == PatchMode.CONTAINER) return@DisposableEffect onDispose {}
             val received = Shizuku.OnBinderReceivedListener { stellarStatus = NativeStorageClient.status(this@MainActivity) }
             val dead = Shizuku.OnBinderDeadListener { stellarStatus = NativeStorageClient.status(this@MainActivity) }
             val permission = Shizuku.OnRequestPermissionResultListener { _, _ -> stellarStatus = NativeStorageClient.status(this@MainActivity) }
@@ -409,7 +425,11 @@ class MainActivity : ComponentActivity() {
                 Shizuku.removeRequestPermissionResultListener(permission)
             }
         }
+        // The fixed HTTPS link is for an external browser. VirtualApp's private
+        // VIEW filters only handle telephone, messaging and xdja schemes.
+        @android.annotation.SuppressLint("UnsafeImplicitIntentLaunch")
         fun requestStellar() {
+            if (mode != PatchMode.STELLAR_NATIVE) return
             runCatching {
                 if(!NativeStorageClient.managerInstalled(this@MainActivity)) {
                     startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(NativeStorageClient.STELLAR_DOWNLOAD)))
@@ -462,24 +482,24 @@ class MainActivity : ComponentActivity() {
             taskState.clearError()
             catalogLoading = true
             catalogError = null
-            val requestedMode = translations.rootMode()
+            val requestedMode = translations.patchMode()
             val requestedLanguage = translations.targetLanguage().id
             taskState.launchTask {
                 runCatching { translations.fetchCatalog() }
                     .onSuccess {
-                        if (requestedMode == translations.rootMode() && requestedLanguage == translations.targetLanguage().id) {
+                        if (requestedMode == translations.patchMode() && requestedLanguage == translations.targetLanguage().id) {
                             catalog = it
-                            if(!requestedMode) downloadedPacks=translations.downloaded()
+                            if(requestedMode == PatchMode.STELLAR_NATIVE) downloadedPacks=translations.downloaded()
                         }
                     }
                     .onFailure {
-                        if (requestedMode == translations.rootMode() && requestedLanguage == translations.targetLanguage().id) {
+                        if (requestedMode == translations.patchMode() && requestedLanguage == translations.targetLanguage().id) {
                             catalogError = it.message ?: "無法取得漢化清單"
                             taskState.error(catalogError!!) { refreshCatalog() }
                         }
                     }
                 catalogLoading = false
-                if (requestedMode != translations.rootMode() || requestedLanguage != translations.targetLanguage().id) refreshCatalog()
+                if (requestedMode != translations.patchMode() || requestedLanguage != translations.targetLanguage().id) refreshCatalog()
             }
         }
         LaunchedEffect(page) {
@@ -497,7 +517,7 @@ class MainActivity : ComponentActivity() {
             ModernApp.refreshScope()
         }
         fun refreshRootStatus(showNotice: Boolean) {
-            if (!rootMode || rootStatus == "正在請求") return
+            if (mode != PatchMode.ROOT_LSPOSED || rootStatus == "正在請求") return
             // Mark the check as running synchronously, and use the composition
             // scope so an onResume effect restart cannot cancel the Root prompt.
             rootStatus = "正在請求"
@@ -522,16 +542,36 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(resumeRevision) { refreshCatalog() }
-        LaunchedEffect(page, resumeRevision, rootMode) {
-            if (rootMode && (page == OVERVIEW || page == ONBOARDING)) {
+        LaunchedEffect(page, resumeRevision, mode) {
+            if (mode == PatchMode.ROOT_LSPOSED && (page == OVERVIEW || page == ONBOARDING)) {
                 // Restore accurate state after launch/resume without spamming notices.
                 refreshRootStatus(showNotice = false)
                 ModernApp.refreshScope()
-            } else if (!rootMode) {
+            } else if (!mode.fullTranslation) {
                 rootStatus = "未檢查"
                 stellarStatus = NativeStorageClient.status(this@MainActivity)
                 activeName = translations.activeName()
                 translationEnabled = translations.translationEnabled()
+            }
+        }
+        LaunchedEffect(mode, resumeRevision, containerRevision, page, applying) {
+            if (mode == PatchMode.CONTAINER && !applying && (page == OVERVIEW || page == ONBOARDING)) {
+                containerChecking = true
+                try { containerStatus = withContext(Dispatchers.IO) { ContainerRuntimeManager(this@MainActivity).status() } }
+                finally { containerChecking = false }
+            }
+        }
+        fun syncContainer() {
+            if (applying || containerChecking || installingEntryKey != null) return
+            localApplying = true
+            containerChecking = true
+            taskState.launchTask {
+                try {
+                    withContext(Dispatchers.IO) { ContainerRuntimeManager(this@MainActivity).syncInstalledGame() }
+                    taskState.success("容器遊戲已同步")
+                } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                catch (error: Exception) { taskState.error(error.message ?: "容器同步失敗") }
+                finally { containerRevision++; containerChecking = false; localApplying = false }
             }
         }
         val onboardingDone = appPrefs.getBoolean("onboarding_done", false)
@@ -585,7 +625,18 @@ class MainActivity : ComponentActivity() {
         }
         launchSelectedGame = launch@{
             if (applying || installingEntryKey != null) return@launch
-            if (rootMode) { launchGame(); return@launch }
+            if (mode == PatchMode.CONTAINER) {
+                localApplying = true
+                taskState.launchTask {
+                    try {
+                        withContext(Dispatchers.IO) { ContainerRuntimeManager(this@MainActivity).launchGame() }
+                    } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+                    catch (error: Exception) { taskState.error(error.message ?: "容器遊戲啟動失敗") }
+                    finally { localApplying = false }
+                }
+                return@launch
+            }
+            if (mode == PatchMode.ROOT_LSPOSED) { launchGame(); return@launch }
             val pack = downloadedPacks.firstOrNull { it.path == selectedStellarPath }
                 ?: downloadedPacks.firstOrNull { it.name == activeName }
             if (pack == null) { launchGame(); return@launch }
@@ -619,7 +670,7 @@ class MainActivity : ComponentActivity() {
         }
         fun applySavedPack(pack: DownloadedTranslation) {
             if (applying || downloadEntryKey != null) return
-            if (!rootMode) {
+            if (!mode.fullTranslation) {
                 applyNativePack(pack.path)
                 return
             }
@@ -642,7 +693,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        LaunchedEffect(packMenuOpen, rootMode) {
+        LaunchedEffect(packMenuOpen, mode) {
             if (packMenuOpen) {
                 packMenuLoading = true
                 try {
@@ -656,17 +707,23 @@ class MainActivity : ComponentActivity() {
                 finally { packMenuLoading = false }
             }
         }
-        LaunchedEffect(page, resumeRevision, applying, installingEntryKey, rootMode) {
+        LaunchedEffect(page, resumeRevision, applying, installingEntryKey, mode) {
             if (!applying && installingEntryKey == null) {
-                if (!rootMode || page == OVERVIEW || page == DOWNLOAD || page == DOWNLOADED || page == CONVERSION) {
-                    downloadedPacks = translations.downloaded()
+                if (!mode.fullTranslation || page == OVERVIEW || page == DOWNLOAD || page == DOWNLOADED || page == CONVERSION) {
+                    try {
+                        downloadedPacks = translations.downloaded()
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        taskState.error("無法讀取已下載漢化：${error.message}")
+                    }
                 }
             }
         }
-        val inspectionInProgress = rootMode && page == OVERVIEW && !applying
+        val inspectionInProgress = mode.fullTranslation && page == OVERVIEW && !applying
         var checkingRuntime by remember { mutableStateOf(false) }
         LaunchedEffect(inspectionInProgress, resumeRevision, rootStatus, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
-            if (!rootMode) runtimeInspection = RuntimeInspection()
+            if (!mode.fullTranslation) runtimeInspection = RuntimeInspection()
             if (inspectionInProgress) {
                 checkingRuntime = true
                 try { runtimeInspection = withContext(Dispatchers.IO) { translations.inspectRuntime() } }
@@ -714,7 +771,7 @@ class MainActivity : ComponentActivity() {
                 runCatching {
                     val packs = translations.downloaded()
                     withContext(Dispatchers.Main.immediate) { downloadedPacks = packs }
-                    val hasInstalled=rootMode && activeName!="尚未選擇"
+                    val hasInstalled=mode.fullTranslation && activeName!="尚未選擇"
                     if(hasInstalled) translations.reapplyInstalled {value ->
                         withContext(Dispatchers.Main.immediate) {localApplyProgress = value}
                     }
@@ -738,6 +795,8 @@ class MainActivity : ComponentActivity() {
                 refreshCatalog()
             }
         }
+        // The content URI and package MIME type select the system APK installer.
+        @android.annotation.SuppressLint("UnsafeImplicitIntentLaunch")
         fun installDownloadedUpdate() {
             val apk = downloadedUpdate ?: return
             val uri = FileProvider.getUriForFile(this, "com.lcpatch.files", apk)
@@ -799,7 +858,7 @@ class MainActivity : ComponentActivity() {
                         )
                         downloadedPacks = (downloadedPacks.filterNot { it.path == downloaded.path } + downloaded)
                             .sortedBy { it.name }
-                        if (!rootMode) {
+                        if (!mode.fullTranslation) {
                             nativeDownloadEntryKey = entry.url
                             transfer=null
                             localApplyProgress=null
@@ -907,22 +966,27 @@ class MainActivity : ComponentActivity() {
                             Card {
                                 OverlayDropdownPreference(
                                     title = "運作模式",
-                                    items = listOf("無 root", "Root ＋ LSPosed"),
-                                    enabled = !applying && installingEntryKey == null && (!rootMode || !translationEnabled),
-                                    selectedIndex = if (rootMode) 1 else 0,
+                                    items = PatchMode.entries.map { it.label },
+                                    enabled = !applying && installingEntryKey == null && !catalogLoading && rootStatus != "正在請求" &&
+                                        (!mode.fullTranslation || !translationEnabled || activeName == "尚未選擇"),
+                                    selectedIndex = PatchMode.entries.indexOf(mode),
                                     onSelectedIndexChange = { index ->
-                                        rootMode = index == 1
-                                        translations.setRootMode(rootMode)
-                                        if (!rootMode && targetLanguage.id == "en") {
-                                            targetLanguage = TranslationRepository.LANGUAGES.first()
-                                            translations.setTargetLanguage(targetLanguage)
-                                        }
-                                        activeName = translations.activeName()
-                                        activeScript = translations.activeScript()
-                                        translationEnabled = translations.translationEnabled()
-                                        downloadedPacks = emptyList()
-                                        catalog = emptyList()
-                                        refreshCatalog()
+                                        runCatching {
+                                            translations.setPatchMode(PatchMode.entries[index])
+                                            mode = translations.patchMode()
+                                            targetLanguage = translations.targetLanguage()
+                                            activeName = translations.activeName()
+                                            activeScript = translations.activeScript()
+                                            activeVersion = translations.activeVersion()
+                                            activePackPath = translations.activePackPath()
+                                            fontName = translations.fontName()
+                                            translationEnabled = translations.translationEnabled()
+                                            runtimeInspection = RuntimeInspection()
+                                            downloadedPacks = emptyList()
+                                            catalog = emptyList()
+                                            TranslationApplyService.cancelPreparation(this@MainActivity)
+                                            refreshCatalog()
+                                        }.onFailure { taskState.error(it.message ?: "無法切換運作模式") }
                                     }
                                 )
                                 SystemModeHelp(last=true)
@@ -930,12 +994,15 @@ class MainActivity : ComponentActivity() {
                         }
                         when (visiblePage) {
                             OVERVIEW -> overview(
-                                rootMode = rootMode,
+                                mode = mode,
                                 busy = applying || downloadEntryKey != null,
-                                loadStatus = "服務狀態：$stellarStatus",
+                                loadStatus = if (mode == PatchMode.CONTAINER)
+                                    containerStatus?.let { if (it.ready) "容器與遊戲已就緒" else it.error ?: "請先同步容器遊戲" } ?: "尚未檢查容器"
+                                    else "服務狀態：$stellarStatus",
                                 loadAction = "授權／檢查 Stellar",
                                 onAuthorize = ::requestStellar,
                                 overlayState = environmentOverlayState,
+                                containerStatus = containerStatus, containerChecking = containerChecking, onSyncContainer = ::syncContainer,
                                 game = game,
                                 events = events,
                                 activeName = activeName,
@@ -963,16 +1030,16 @@ class MainActivity : ComponentActivity() {
                                 onDownload = { navigateTo(DOWNLOAD) },
                                 onDownloaded = { navigateTo(DOWNLOADED) },
                                 onLaunch = launchSelectedGame,
-                                loadReady = stellarStatus == "已授權",
+                                loadReady = if (mode == PatchMode.CONTAINER) containerStatus?.ready == true else stellarStatus == "已授權",
                                 workProgress = applyProgress,
-                                waitingForGame = backgroundApply.waiting,
+                                waitingForGame = mode == PatchMode.STELLAR_NATIVE && backgroundApply.waiting,
                                 onChoosePack = { packMenuLoading = true; packMenuOpen = true },
-                                selectedPack = if(!rootMode) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
+                                selectedPack = if(!mode.fullTranslation) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
                                 hasPackUpdate = catalog.any {
                                     safePackName(it.name) == activeName &&
                                         isNewerPackVersion(it.version, runtimeInspection.version ?: activeVersion)
                                 },
-                                downloadedUpdate = if (rootMode) pendingDownloadedUpdate(downloadedPacks,
+                                downloadedUpdate = if (mode.fullTranslation) pendingDownloadedUpdate(downloadedPacks,
                                     activePackPath, activeName, runtimeInspection.version ?: activeVersion) else null,
                                 onApplyUpdate = ::applySavedPack,
                                 packMenu = {
@@ -982,7 +1049,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             SETTINGS -> settings(
-                                rootMode = rootMode,
+                                mode = mode,
                                 applyProgress = applyProgress,
                                 applying = applying || installingEntryKey != null,
                                 changingTargetLanguage = changingTargetLanguage,
@@ -1037,7 +1104,9 @@ class MainActivity : ComponentActivity() {
                                 onThemeMode = onThemeMode
                             )
                             ONBOARDING -> onboardingPage(
-                                rootMode = rootMode,
+                                mode = mode,
+                                containerStatus = containerStatus, containerChecking = containerChecking || applying,
+                                onSyncContainer = ::syncContainer,
                                 scopeStatus = scopeStatus.label,
                                 rootStatus = rootStatus,
                                 onCheckScope = ::checkScopeStatus,
@@ -1087,10 +1156,7 @@ class MainActivity : ComponentActivity() {
                             if (!catalogLoading && !applying && installingEntryKey == null) refreshCatalog()
                         }, padding.calculateTopPadding(), "重新整理漢化資源", listContent)
                         LOGS -> SystemListRefresh(refreshingLogs, {
-                            if (!refreshingLogs) {
-                                refreshingLogs = true
-                                revision++
-                            }
+                            if (!refreshingLogs && !diagnosticBusy) refreshingLogs = true
                         }, padding.calculateTopPadding(), "重新整理日誌", listContent)
                         else -> listContent()
                     }
@@ -1258,8 +1324,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun LazyListScope.overview(
-        rootMode: Boolean, busy: Boolean, loadStatus: String, loadAction: String, onAuthorize: () -> Unit,
+        mode: PatchMode, busy: Boolean, loadStatus: String, loadAction: String, onAuthorize: () -> Unit,
         overlayState: EnvironmentStatusOverlayState,
+        containerStatus: ContainerStatus?, containerChecking: Boolean, onSyncContainer: () -> Unit,
         game: GameInfo, events: List<LogEvent>, activeName: String, activeScript: String,
         scopeStatus: String, rootStatus: String,
         onCheckScope: () -> Unit, onRequestRoot: () -> Unit,
@@ -1271,14 +1338,19 @@ class MainActivity : ComponentActivity() {
         packMenu: @Composable () -> Unit
     ) {
         val state = OverviewUiState(activeName, activeScript, targetLanguage.label, translationEnabled,
-            rootMode, game.installed, game.version, busy, scopeStatus, rootStatus, loadStatus,
+            mode, game.installed, game.version, busy, scopeStatus, rootStatus, loadStatus,
             runtimeInspection.ready, runtimeInspection.fontReady, runtimeInspection.jsonFiles, translations.pcCoverageSummary(),
-            if (rootMode) runtimeInspection.version ?: activeVersion else activeVersion, loadReady, checkingRuntime)
+            if (mode.fullTranslation) runtimeInspection.version ?: activeVersion else activeVersion, loadReady, checkingRuntime)
         item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack, waitingForGame,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
         item { SystemQuickActions(onDownload, onDownloaded) }
         item { SystemSectionLabel("運作狀態") }
-        item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction) }
+        if (mode == PatchMode.CONTAINER) item {
+            ContainerEnvironmentStatusCard(containerStatus, containerChecking || busy, onSyncContainer)
+        }
+        item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot,
+            if (mode == PatchMode.CONTAINER) onSyncContainer else onAuthorize,
+            if (mode == PatchMode.CONTAINER) "同步遊戲" else loadAction) }
 
     }
 
@@ -1286,7 +1358,7 @@ class MainActivity : ComponentActivity() {
         onFolder: () -> Unit, onAbout: () -> Unit, onUpdate: () -> Unit,
         showUpdatePrompts: Boolean, onShowUpdatePrompts: (Boolean) -> Unit,
         onDisplay: () -> Unit, targetLanguage: OverrideLanguage,
-        rootMode: Boolean, applyProgress: ApplyProgress?, applying: Boolean, changingTargetLanguage: Boolean,
+        mode: PatchMode, applyProgress: ApplyProgress?, applying: Boolean, changingTargetLanguage: Boolean,
         activeScript: String, hasActive: Boolean, convertingActive: Boolean, onConversion: (TextConversion) -> Unit,
         fontName: String, hasCustomFont: Boolean, onLanguage: (OverrideLanguage) -> Unit,
         onFont: () -> Unit, onClearFont: () -> Unit, onImport: () -> Unit, onReset: () -> Unit
@@ -1298,19 +1370,19 @@ class MainActivity : ComponentActivity() {
                     title = if (changingTargetLanguage) "正在切換覆蓋語言…" else "覆蓋語言文件",
                     modifier = PreferenceItemModifier,
                     enabled = !applying,
-                    items = TranslationRepository.LANGUAGES.filter { rootMode || it.id != "en" }.map { it.label },
+                    items = TranslationRepository.LANGUAGES.filter { mode.fullTranslation || it.id != "en" }.map { it.label },
                     selectedIndex = TranslationRepository.LANGUAGES.indexOf(targetLanguage).coerceAtLeast(0),
                     onSelectedIndexChange = { index -> TranslationRepository.LANGUAGES.getOrNull(index)?.let(onLanguage) }
                 )
                 if (changingTargetLanguage) {
                     SystemLanguageProgress(applyProgress)
                 }
-                if (rootMode) {
+                if (mode.fullTranslation) {
                     SystemActiveConversion(activeScript,hasActive && !applying,onConversion)
                     if(convertingActive) SystemLanguageProgress(applyProgress)
                 }
-                ArrowPreference(modifier = PreferenceItemModifier, enabled = !applying, title = "匯入漢化包", last=!rootMode, value = "ZIP 檔案", onClick = onImport)
-                if (rootMode) {
+                ArrowPreference(modifier = PreferenceItemModifier, enabled = !applying, title = "匯入漢化包", last=!mode.fullTranslation, value = "ZIP 檔案", onClick = onImport)
+                if (mode.fullTranslation) {
                     SystemSecondaryEntry("字型", value = if (hasCustomFont) "自訂" else "預設") {
                         if (hasCustomFont) Text(fontName, fontSize = 14.sp)
                         SystemSecondaryButton("選擇字型", onFont, Modifier.fillMaxWidth(), enabled=!applying)
@@ -1383,7 +1455,7 @@ class MainActivity : ComponentActivity() {
                 Detail("介面風格", LocalSystemUiStyle.current.label)
                 Detail("文字轉換", "opencc4j 1.14.0")
                 Detail("目標架構", "arm64-v8a")
-                Detail("儲存目錄", if (translations.rootMode()) "/sdcard/LCPatch" else "App 私有儲存空間")
+                Detail("儲存目錄", if (translations.patchMode() == PatchMode.ROOT_LSPOSED) "/sdcard/LCPatch" else "App 私有儲存空間")
             }
         }
         item {
@@ -1434,16 +1506,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun LazyListScope.onboardingPage(
-        rootMode: Boolean,
+        mode: PatchMode,
+        containerStatus: ContainerStatus?, containerChecking: Boolean, onSyncContainer: () -> Unit,
         scopeStatus: String,
         rootStatus: String,
         onCheckScope: () -> Unit,
         onRequestRoot: () -> Unit,
         onDone: () -> Unit
     ) {
-        if (!rootMode) item { InfoCard("無 root 使用方式", "下載後直接套用漢化。Stellar 可在通知查看進度；需要再次套用時，等遊戲標題畫面顯示後點擊通知。") }
-        if (rootMode) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
-        if (rootMode) item {
+        if (mode == PatchMode.CONTAINER) {
+            item { InfoCard("容器（免 Root）", "先在裝置安裝 Limbus Company，再同步至容器。下載並套用漢化後，請從 LCPatch 啟動容器遊戲。容器遊戲資料與原版獨立；此方式尚未完成實機驗證。") }
+            item { ContainerEnvironmentStatusCard(containerStatus, containerChecking, onSyncContainer) }
+        }
+        if (!mode.fullTranslation) item { InfoCard("無 root 使用方式", "下載後直接套用漢化。Stellar 可在通知查看進度；需要再次套用時，等遊戲標題畫面顯示後點擊通知。") }
+        if (mode == PatchMode.ROOT_LSPOSED) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
+        if (mode == PatchMode.ROOT_LSPOSED) item {
             Card(insideMargin = PaddingValues(18.dp)) {
                 Text("1 · 模組作用域", style = MiuixTheme.textStyles.title2)
                 Spacer(Modifier.height(6.dp))
@@ -1452,7 +1529,7 @@ class MainActivity : ComponentActivity() {
                 Button(modifier = Modifier.fillMaxWidth(), onClick = onCheckScope) { Text("重新檢查") }
             }
         }
-        if (rootMode) item {
+        if (mode == PatchMode.ROOT_LSPOSED) item {
             Card(insideMargin = PaddingValues(18.dp)) {
                 Text("2 · Root 權限", style = MiuixTheme.textStyles.title2)
                 Spacer(Modifier.height(6.dp))
@@ -1464,7 +1541,7 @@ class MainActivity : ComponentActivity() {
         item {
             Button(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("完成設定") }
             Spacer(Modifier.height(8.dp))
-            if (rootMode) Text("若模組尚未回報狀態，可先完成設定；重新啟動遊戲後，概觀頁會自動更新。", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+            if (mode == PatchMode.ROOT_LSPOSED) Text("若模組尚未回報狀態，可先完成設定；重新啟動遊戲後，概觀頁會自動更新。", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
         }
     }
 
@@ -1516,6 +1593,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchGame() {
+        check(translations.patchMode() != PatchMode.CONTAINER) { "容器遊戲必須透過 ContainerRuntimeManager 啟動" }
         Thread({
             val prepared = runCatching { translations.prepareGameLaunch() }.getOrDefault(false)
             if (!prepared) LogRepository.append(this, "ERROR", "game.prepare_failed", "啟動前無法同步漢化；將以遊戲現有文件啟動")

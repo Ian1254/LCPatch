@@ -28,13 +28,19 @@
 #include "dobby.h"
 #include "verification_read_guard.h"
 #include "verification_signature_scan.h"
+#include "runtime_paths.h"
 
 namespace {
 
 constexpr char kTag[] = "LCPatchCore";
-constexpr char kRuntimeLocalize[] = "/storage/emulated/0/Android/data/com.ProjectMoon.LimbusCompany/cache/Localize/cn";
-constexpr char kRuntimeFont[] = "/sdcard/Android/data/com.ProjectMoon.LimbusCompany/cache/Localize/cn/ChineseFont.ttf";
-constexpr char kNativeLog[] = "/storage/emulated/0/Android/data/com.ProjectMoon.LimbusCompany/cache/lcpatch-native.log";
+// Resolve once, before starting hooks. Immutable storage remains valid for all worker threads.
+const lcpatch::RuntimePaths& runtimePaths() {
+    static const auto paths = lcpatch::runtimePaths(std::getenv("LCPATCH_RUNTIME_DIR"), std::getenv("LCPATCH_LOG_FILE"));
+    return paths;
+}
+#define kRuntimeLocalize (runtimePaths().localize.c_str())
+#define kRuntimeFont (runtimePaths().font.c_str())
+#define kNativeLog (runtimePaths().log.c_str())
 constexpr char kUnityName[] = "libunity.so";
 constexpr char kIl2CppName[] = "libil2cpp.so";
 constexpr uintptr_t kBuildIdNote = 0x308;
@@ -173,7 +179,7 @@ void observeTextAssetBootstrap(const char *source);
 
 bool buildLocalizeRedirect(const char *path, char *output, size_t outputSize) {
     if (!path || !*path || !output || outputSize == 0 ||
-        std::strstr(path, kRuntimeLocalize) == path || std::strstr(path, "/../") ||
+        lcpatch::insideRuntime(path, runtimePaths().localize) || std::strstr(path, "/../") ||
         std::strstr(path, "/./")) return false;
     const char *marker = std::strstr(path, "/Localize/");
     const char *language = marker ? marker + 10 :

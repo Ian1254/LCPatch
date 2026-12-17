@@ -7,9 +7,34 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
+
+internal fun appendLogLine(file: File, line: String) {
+    RandomAccessFile(file, "rw").use { output ->
+        val end = output.length()
+        if (end > 0) {
+            output.seek(end - 1)
+            // An interrupted append must not swallow the next complete event.
+            if (output.read() != '\n'.code) output.write('\n'.code)
+        }
+        output.write((line + "\n").toByteArray(Charsets.UTF_8))
+    }
+}
+
+internal fun readLogEvents(file: File): List<JSONObject> {
+    if (!file.isFile) return emptyList()
+    return file.useLines { lines ->
+        lines.mapNotNull { line ->
+            try { JSONObject(line) } catch (_: JSONException) { null }
+        }.toList()
+    }
+}
 
 class LogProvider : ContentProvider() {
     companion object {
@@ -33,11 +58,17 @@ class LogProvider : ContentProvider() {
         return context.packageManager.getPackagesForUid(uid)?.contains(GAME) == true
     }
 
-    private fun trimIfNeeded(force: Boolean = false) {
+    private fun trimIfNeeded() {
         if (!store.isFile) return
-        if (!force && appendsSinceTrim < TRIM_EVERY_APPENDS && store.length() < TRIM_SIZE_BYTES) return
-        val lines = store.readLines().takeLast(MAX_ENTRIES)
-        store.writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"))
+        if (appendsSinceTrim < TRIM_EVERY_APPENDS && store.length() < TRIM_SIZE_BYTES) return
+        val events = readLogEvents(store)
+        if (events.size > MAX_ENTRIES) {
+            val next = File(store.parentFile, "events.jsonl.next")
+            next.bufferedWriter().use { writer ->
+                events.takeLast(MAX_ENTRIES).forEach { writer.appendLine(it.toString()) }
+            }
+            Files.move(next.toPath(), store.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        }
         appendsSinceTrim = 0
     }
 
@@ -55,15 +86,14 @@ class LogProvider : ContentProvider() {
                         .put("message", extras?.getString("message") ?: "")
                         .put("process", extras?.getString("process") ?: "")
                     store.parentFile?.mkdirs()
-                    store.appendText(event.toString() + "\n")
+                    appendLogLine(store, event.toString())
                     appendsSinceTrim++
                     trimIfNeeded()
                     context?.contentResolver?.notifyChange(Uri.parse("content://$AUTHORITY"), null)
                     Bundle().apply { putBoolean("ok", true) }
                 }
                 "read" -> Bundle().apply {
-                    trimIfNeeded(force = true)
-                    putString("events", JSONArray(if (store.isFile) store.readLines().takeLast(MAX_ENTRIES).map(::JSONObject) else emptyList<JSONObject>()).toString())
+                    putString("events", JSONArray(readLogEvents(store).takeLast(MAX_ENTRIES)).toString())
                 }
                 "clear" -> Bundle().apply {
                     if (store.exists()) store.writeText("")

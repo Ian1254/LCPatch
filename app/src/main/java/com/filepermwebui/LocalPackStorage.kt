@@ -10,6 +10,25 @@ internal class LocalPackStorage(private val root: File) {
     fun list(): List<File> = root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }
         ?.sortedBy { it.name.lowercase() }.orEmpty()
 
+    fun downloaded(): List<DownloadedTranslation> = list().map { file ->
+        try {
+            val script = File(file, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()
+                ?.takeIf { it in setOf("簡體", "繁體") } ?: "日文字形"
+            DownloadedTranslation(file.name, file.absolutePath, script, File(file, ".lcpatch-pua").isFile,
+                readLocalPackVersion(file))
+        } catch (_: Exception) {
+            // Keep damaged directories visible so users can delete or replace them.
+            DownloadedTranslation(file.name, file.absolutePath)
+        }
+    }
+
+    fun stage(path: String, target: File) {
+        val source = validatedPackPath(root, path)
+        check(source.isDirectory) { "找不到 App 內的漢化目錄" }
+        check(target.deleteRecursively()) { "無法清理漢化暫存目錄" }
+        source.copyRecursively(target)
+    }
+
     fun delete(path: String) {
         val target=validatedPackPath(root,path)
         if(!java.nio.file.Files.exists(target.toPath(),java.nio.file.LinkOption.NOFOLLOW_LINKS)) return

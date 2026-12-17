@@ -1,0 +1,7 @@
+// Engine metadata and host identity. Applied only by :virtualapp.
+// Keep the engine version independent of the LCPatch application version.
+ext {
+    VA_VERSION = '2.3.2-limbus'
+    VA_VERSION_CODE = 23202
+    VA_HOST_PACKAGE = 'com.lcpatch'
+}

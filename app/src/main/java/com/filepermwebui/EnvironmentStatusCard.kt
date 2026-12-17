@@ -68,6 +68,32 @@ import kotlin.math.roundToInt
 
 private val EnvironmentMorphEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
+@Composable
+internal fun ContainerEnvironmentStatusCard(status: ContainerStatus?, busy: Boolean, onSync: () -> Unit) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("容器與遊戲", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            if (status == null) Text(if (busy) "正在檢查容器…" else "尚未檢查容器",
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
+            else {
+                EnvironmentDetail("容器引擎", if (status.available) "已就緒" else "不可用")
+                EnvironmentDetail("Limbus Company", if (status.hostInstalled) "裝置已安裝" else "裝置尚未安裝")
+                EnvironmentDetail("容器同步", when {
+                    !status.imported -> "尚未匯入"
+                    status.needsSync -> "需要同步"
+                    else -> "已同步"
+                })
+                EnvironmentDetail("原生函式庫", if (status.nativeReady) "已部署並校驗" else "尚未完成部署")
+                status.error?.let { Text(it, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
+            }
+            SystemProgressActionButton("同步遊戲", busy = busy,
+                enabled = status?.available == true && status.hostInstalled, onClick = onSync)
+            Text("容器遊戲與原版資料獨立。同步完成後，請從 LCPatch 啟動遊戲。",
+                fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
 internal data class EnvironmentOverlayRequest(
     val sourceBounds: Rect,
     val healthy: Boolean,
