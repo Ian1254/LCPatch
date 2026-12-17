@@ -571,6 +571,7 @@ class MainActivity : ComponentActivity() {
             taskState.launchTask {
                 try {
                     val status = translations.switchMode(plan)
+                    LimbusPresence.stop(this@MainActivity)
                     refreshActivePack()
                     taskState.success(status)
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -621,7 +622,7 @@ class MainActivity : ComponentActivity() {
             if (request.isDone) return@LaunchedEffect
             val launched = runCatching {
                 check(!rootMode && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
-                startActivity(packageManager.getLaunchIntentForPackage(LogProvider.GAME) ?: throw ActivityNotFoundException())
+                openLimbus()
             }.isSuccess
             request.complete(launched)
         }
@@ -1453,6 +1454,17 @@ class MainActivity : ComponentActivity() {
                     if(logs.selectedFolder()!=null) com.lcpatch.SystemTextButton("改回預設暫存位置", onReset)
                 }
                 ArrowPreference(modifier = PreferenceItemModifier, title = "應用程式更新", summary = "更新渠道與檢查更新", onClick = onUpdate)
+                if (LimbusPresence.supported) {
+                    var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
+                    val installed = remember(resumeRevision) { LimbusPresence.installed(this@MainActivity) }
+                    SwitchPreference("Discord 豐富狀態",
+                        summary = if (installed) "從概觀啟動時分享 Limbus Company 與遊玩時間" else "請安裝 Discord 並登入",
+                        enabled = installed || sharing, checked = sharing, onCheckedChange = { enabled ->
+                            appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
+                            sharing = enabled
+                            if (!enabled) LimbusPresence.stop(this@MainActivity)
+                        })
+                }
                 SwitchPreference("顯示更新提示", checked = showUpdatePrompts, onCheckedChange = onShowUpdatePrompts)
                 ArrowPreference(modifier = PreferenceItemModifier, title = "關於", last=true, summary = "版本與元件", onClick = onAbout)
             }
@@ -1640,13 +1652,24 @@ class MainActivity : ComponentActivity() {
         return uri.lastPathSegment ?: "file"
     }
 
+    private fun openLimbus() {
+        val intent = packageManager.getLaunchIntentForPackage(LogProvider.GAME) ?: throw ActivityNotFoundException()
+        LimbusPresence.start(this)
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            LimbusPresence.stop(this)
+            throw error
+        }
+    }
+
     private fun launchGame() {
         Thread({
             val prepared = runCatching { translations.prepareGameLaunch() }.getOrDefault(false)
             if (!prepared) LogRepository.append(this, "ERROR", "game.prepare_failed", "啟動前無法同步漢化；將以遊戲現有文件啟動")
             if (translations.rootMode()) Thread.sleep(350)
             runOnUiThread {
-                try { startActivity(packageManager.getLaunchIntentForPackage(LogProvider.GAME) ?: throw ActivityNotFoundException()) }
+                try { openLimbus() }
                 catch (_: ActivityNotFoundException) { LogRepository.append(this, "ERROR", "game.missing", "找不到遊戲啟動入口") }
             }
         }, "LCPatch-game-restart").start()

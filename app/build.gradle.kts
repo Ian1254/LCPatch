@@ -14,6 +14,16 @@ val appVersionCode = versionProperties.getProperty("VERSION_CODE")?.toIntOrNull(
 val appVersionName = versionProperties.getProperty("VERSION_NAME")?.takeIf { it.isNotBlank() }
     ?: error("VERSION_NAME is missing in version.properties")
 
+val discordId = providers.environmentVariable("LCPATCH_DISCORD_APPLICATION_ID").orNull.orEmpty()
+val discordSdk = providers.environmentVariable("LCPATCH_DISCORD_SDK_DIR").orNull?.let { file(it) }
+val discordAar = discordSdk?.resolve("lib/release/discord_partner_sdk.aar")
+if (discordSdk != null || discordId.isNotEmpty()) {
+    require(discordId.matches(Regex("[1-9][0-9]{15,18}")) && discordId.toLongOrNull() != null)
+    require(discordAar?.isFile == true && discordSdk?.resolve("include/discordpp.h")?.isFile == true) {
+        "Missing Discord Social SDK Android AAR or C++ headers"
+    }
+}
+
 android {
     experimentalProperties["android.experimental.enableScreenshotTest"] = true
     // Reuse the PC supplement fixtures for unit and Compose screenshot tests.
@@ -32,9 +42,21 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("long", "DISCORD_APPLICATION_ID", "${discordId.ifEmpty { "0" }}L")
+        discordSdk?.let { sdk ->
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf("-DANDROID_STL=c++_shared", "-DDISCORD_HEADERS=${sdk.resolve("include").absolutePath}")
+                }
+            }
+        }
     }
 
+    if (discordSdk != null) externalNativeBuild {
+        cmake { path = file("src/discord/CMakeLists.txt") }
+    }
     buildFeatures {
+        prefab = discordSdk != null
         aidl = true
         compose = true
         buildConfig = true
@@ -60,6 +82,10 @@ android {
 }
 
 dependencies {
+    if (discordAar != null) {
+        implementation(files(discordAar))
+        implementation("androidx.browser:browser:1.8.0")
+    }
     // Stellar's official compatibility layer implements this protocol. This is
     // the client SDK only: installing Shizuku Manager is not required.
     implementation("dev.rikka.shizuku:api:13.1.5")

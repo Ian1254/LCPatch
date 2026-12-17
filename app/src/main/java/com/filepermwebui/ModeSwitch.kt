@@ -24,7 +24,7 @@ internal data class ModeSwitch(val root: Boolean, val translation: Boolean, val 
             pairs.forEachIndexed { i, (from, to) ->
                 appendLine("if [ -d $from ]; then")
                 appendLine("  if ! mv $from $to; then")
-                if (i > 0) appendLine("    if [ \"$first\" = 1 ]; then mv ${pairs.first().second} ${pairs.first().first}; fi")
+                if (i > 0) appendLine("    if [ \"\$first\" = 1 ]; then mv ${pairs.first().second} ${pairs.first().first}; fi")
                 appendLine("    exit 1")
                 appendLine("  fi")
                 if (i == 0) appendLine("  first=1")

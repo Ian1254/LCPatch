@@ -39,5 +39,14 @@ class NativeStorageService : INativeStorageService.Stub() {
         error.message ?: "原生文件寫入失敗"
     }
 
+    override fun limbusPid(): Int {
+        val p = ProcessBuilder("/system/bin/pidof", "com.ProjectMoon.LimbusCompany").start()
+        if (!p.waitFor(3, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            return 0
+        }
+        return p.inputStream.bufferedReader().use { it.readLine()?.trim()?.toIntOrNull() ?: 0 }
+    }
+
     override fun destroy() { kotlin.system.exitProcess(0) }
 }
