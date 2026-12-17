@@ -1021,7 +1021,7 @@ class MainActivity : ComponentActivity() {
                                         SystemSecondaryButton("匯入 PC 模組", { modPicker.launch(arrayOf("*/*")) },
                                             Modifier.fillMaxWidth(), enabled = !modsBusy)
                                         Spacer(Modifier.height(8.dp))
-                                        SystemButton(onClick = { confirmMods = true }, modifier = Modifier.fillMaxWidth(),
+                                        Button(onClick = { confirmMods = true }, modifier = Modifier.fillMaxWidth(),
                                             enabled = !modsBusy && (appliedMods || gameMods.any { it.enabled })) {
                                             Text(if (appliedMods && gameMods.none { it.enabled }) "停用全部模組" else "套用模組")
                                         }
@@ -1031,7 +1031,7 @@ class MainActivity : ComponentActivity() {
                                 items(gameMods.size, key = { gameMods[it].id }) { i ->
                                     val mod = gameMods[i]
                                     Card {
-                                        SystemSwitchPreference(title = mod.name, checked = mod.enabled, enabled = !modsBusy,
+                                        SwitchPreference(title = mod.name, checked = mod.enabled, enabled = !modsBusy,
                                             summary = "${mod.kind} · ${mod.files} 項" + if (mod.skipped > 0) " · 已略過 ${mod.skipped} 項" else "",
                                             onCheckedChange = { changeMod(mod, ModAction.Toggle) })
                                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
