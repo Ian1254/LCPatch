@@ -87,6 +87,101 @@ class GameModsTest {
         assertFalse(imported.enabled)
     }
 
+
+    private fun mobileBundle(name: String): File {
+        val m = ByteBuffer.allocate(640).order(ByteOrder.BIG_ENDIAN)
+        m.putInt(8, 22).putLong(32, 128)
+        m.position(48)
+        m.order(ByteOrder.LITTLE_ENDIAN)
+        m.put(0).putInt(13).put(0).putInt(1).putInt(28)
+        m.position(m.position() + 19)
+        m.putInt(1)
+        m.position((m.position() + 3) and -4)
+        m.putLong(23).putLong(0).putInt(240).putInt(0)
+        m.position(128)
+        m.putInt(name.length).put(name.toByteArray())
+        val p = (m.position() + 3) and -4
+        m.putInt(p + 4, 4).putInt(p + 8, 4).putInt(p + 20, 50).putInt(p + 100, 16)
+        val stream = "archive:/CAB/CAB.resS"
+        m.position(p + 104)
+        m.putInt(stream.length).put(stream.toByteArray())
+        val info = ByteArrayOutputStream()
+        DataOutputStream(info).use { f ->
+            f.write(ByteArray(16))
+            f.writeInt(1)
+            f.writeInt(640)
+            f.writeInt(640)
+            f.writeShort(0)
+            f.writeInt(2)
+            f.writeLong(0); f.writeLong(512); f.writeInt(4); f.writeBytes("CAB\u0000")
+            f.writeLong(512); f.writeLong(128); f.writeInt(0); f.writeBytes("CAB.resS\u0000")
+        }
+        val result = temp.newFile()
+        DataOutputStream(result.outputStream()).use { f ->
+            f.writeBytes("UnityFS\u0000"); f.writeInt(8); f.writeBytes("5.x.x\u00000.0.0\u0000")
+            f.writeLong(48L + info.size() + 640)
+            f.writeInt(info.size()); f.writeInt(info.size()); f.writeInt(64); f.writeInt(0)
+            info.writeTo(f)
+            f.write(m.array())
+        }
+        return result
+    }
+
+    @Test fun mobileAtlasIsMatchedByCharacterNameAndDimensionsAndReopened() {
+        val store = GameModStore(temp.newFolder())
+        val name = "sactx-0-4x4-DXT5|BC3-10810_Demo_SDAtlas-aabbccdd"
+        val p = (name.length + 7) and -4
+        val pc = ByteBuffer.allocate(p + 120).order(ByteOrder.LITTLE_ENDIAN)
+        pc.putInt(name.length).put(name.toByteArray())
+        pc.putInt(p+8,4).putInt(p+12,4).putInt(p+16,16).putInt(p+24,12).putInt(p+84,16)
+        pc.put(p+88,255.toByte()).putShort(p+96,0xf800.toShort())
+        val compressed = ByteArrayOutputStream()
+        XZOutputStream(compressed, LZMA2Options(1)).use { it.write(pc.array()) }
+        val archive = zip("$group/$group/123" to compressed.toByteArray())
+        val mod = store.importPc("demo.carra", archive.inputStream()).single()
+        store.change(mod.id, ModAction.Toggle)
+        val mobileName = name.replace("DXT5|BC3", "ASTC 6x6").replace("aabbccdd", "00112233")
+        val bundle = mobileBundle(mobileName)
+        val original = bundle.readBytes()
+        val hash = "b".repeat(32)
+        val path = MOD_CACHE + "c".repeat(32) + "/$hash/__data"
+        val out = temp.newFolder()
+        val result = prepareModOverlay(store, "p10810_sd_assets_all_$hash.bundle", listOf(path), out, temp.newFile()) { bundle }
+        assertEquals(1, result.placed)
+        assertArrayEquals(original, bundle.readBytes())
+        val raw = temp.newFile()
+        val patched = UnityModBundle.open(File(out,path),raw)
+        val entry = patched.textures().single()
+        val tex = requireNotNull(ModTexture.parse(patched.read(entry), mobile=true))
+        assertEquals(4, tex.format)
+        assertEquals(64, tex.pixelSize)
+        assertArrayEquals(byteArrayOf(-1,0,0,-1), raw.readBytes().copyOfRange(640,644))
+    }
+
+    @Test fun publicPcExamples() {
+        val base = "https://raw.githubusercontent.com/Kritzkingvoid/LimbusCompany_Mod_Assets/125201239eb5e95a5f2d279eca735354523338dd/"
+        val cases = mapOf(
+            "Zwei_Bari/Zwei_Bari.carra" to "5128016228938fd152db22355e459ed66dff012892c639e670bbfdb49ed54128",
+            "NekoArc_As_LBRyoshu_MOD/NekoArk.carra" to "3ade73ede3fc153ffcd0c9c316c5eb74a68c3c2710a01a85e652809b9b9000e0",
+            "Vergilius_Wildhunt/Vergilius_Wildhunt.zip" to "1e238b407461ec86db067a99ce918e955a13c209487a2ebb2b2de18af202ad18",
+            "DonQ_WildHunt_MOD/Voice_Default_S4_3.assets.bank" to "06eda7017ce7fbaf3e1d2633c4471aaae3cba0e7ad9d8907393ddd72365faaaa"
+        )
+        for ((path, hash) in cases) {
+            val library = GameModStore(temp.newFolder())
+            val archive = temp.newFile()
+            val conn = java.net.URI(base + path).toURL().openConnection()
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            java.security.DigestInputStream(conn.getInputStream(),digest).use { stream ->
+                archive.outputStream().use { stream.copyTo(it) }
+            }
+            assertEquals(path, hash, digest.digest().joinToString("") { "%02x".format(it) })
+            val mod = archive.inputStream().use { library.importPc(path.substringAfterLast('/'),it) }.single()
+            assertTrue(path, mod.files > 0 && !mod.enabled)
+            if (path.contains("Zwei_Bari")) assertEquals(4, mod.files)
+        }
+    }
     @Test fun invalidArchivesDoNotChangeLibrary() {
         val store = GameModStore(temp.newFolder())
         for (data in listOf(zip("../../bad.exe" to bank(0)), zip("$group/$group/7" to byteArrayOf(0)))) {
