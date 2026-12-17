@@ -28,6 +28,7 @@ android {
         applicationId = "com.lcpatch"
         minSdk = 28
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = appVersionCode
         versionName = appVersionName
         ndk { abiFilters += "arm64-v8a" }
@@ -59,8 +60,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":virtualapp"))
-    compileOnly(project(":platform-stubs"))
     // Stellar's official compatibility layer implements this protocol. This is
     // the client SDK only: installing Shizuku Manager is not required.
     implementation("dev.rikka.shizuku:api:13.1.5")
@@ -79,6 +78,8 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("org.json:json:20240303")
     testImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
     testImplementation("androidx.compose.ui:ui-tooling:1.10.0")

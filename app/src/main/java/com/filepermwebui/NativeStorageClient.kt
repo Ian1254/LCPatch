@@ -18,15 +18,13 @@ internal object NativeStorageClient {
     const val STELLAR_DOWNLOAD = "https://github.com/roro2239/Stellar/releases/latest"
 
     fun managerInstalled(context: Context): Boolean = runCatching {
-        PatchModeStore(context).read() != PatchMode.CONTAINER &&
-            context.packageManager.getApplicationInfo(STELLAR_MANAGER,0).enabled
+        context.packageManager.getApplicationInfo(STELLAR_MANAGER,0).enabled
     }.getOrDefault(false)
 
     // Stellar officially implements this API through its Shizuku compatibility layer.
     // The API library is a client protocol; it does not install Shizuku Manager.
     fun status(context: Context): String = runCatching {
         when {
-            PatchModeStore(context).read() == PatchMode.CONTAINER -> "容器模式不使用 Stellar"
             !managerInstalled(context) -> "未安裝 Stellar"
             !Shizuku.pingBinder() -> "未啟動或相容層未開啟"
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "已授權"
@@ -35,7 +33,6 @@ internal object NativeStorageClient {
     }.getOrDefault("未啟動")
 
     suspend fun <T> use(context: Context, block: (INativeStorageService) -> T): T {
-        check(PatchModeStore(context).read() != PatchMode.CONTAINER) { "容器模式不允許 Stellar 操作" }
         check(status(context) == "已授權") { "請先啟動 Stellar、開啟 Shizuku 相容層，並授予 LCPatch 權限" }
         val args = Shizuku.UserServiceArgs(ComponentName(context, NativeStorageService::class.java))
             .daemon(false).processNameSuffix("native-storage").debuggable(BuildConfig.DEBUG)

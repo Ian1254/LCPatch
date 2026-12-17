@@ -1,4 +1,0 @@
-include ':xposedcompat'
-include ':hooklib'
-include ':annotation'
-include ':app'

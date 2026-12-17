@@ -24,11 +24,10 @@ import kotlinx.coroutines.launch
  */
 class TranslationApplyService : Service() {
     companion object {
-        const val ACTION_NOTIFICATION_APPLY = "com.lcpatch.APPLY_FROM_NOTIFICATION"
-        const val EXTRA_NOTIFICATION_PACK = "pack_path"
+        private const val ACTION_NOTIFICATION_APPLY = "com.lcpatch.APPLY_FROM_NOTIFICATION"
+        private const val EXTRA_LANGUAGE = "language"
         private const val ACTION_APPLY = "com.lcpatch.APPLY_NATIVE_OVERLAY"
         private const val EXTRA_PACK_PATH = "pack_path"
-        private const val EXTRA_MODE = "patch_mode"
         private const val CHANNEL_ID = "lcpatch_translation_apply"
         private const val RESULT_CHANNEL_ID = "lcpatch_translation_result"
         private const val PROGRESS_ID = 12401
@@ -56,12 +55,12 @@ class TranslationApplyService : Service() {
                 manager.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE) {
                 "LCPatch 的通知已被關閉；請在系統設定開啟後再使用引導套用"
             }
-            val destination = Intent(context, MainActivity::class.java).apply {
+            val destination = Intent(context, TranslationApplyService::class.java).apply {
                 action = ACTION_NOTIFICATION_APPLY
-                putExtra(EXTRA_NOTIFICATION_PACK, packPath)
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(EXTRA_PACK_PATH, packPath)
+                putExtra(EXTRA_LANGUAGE, TranslationRepository(context).targetLanguage().id)
             }
-            val action = PendingIntent.getActivity(
+            val action = PendingIntent.getForegroundService(
                 context, 12403, destination,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -70,7 +69,7 @@ class TranslationApplyService : Service() {
                 .setContentTitle("漢化已準備好")
                 .setContentText("遊戲到標題畫面後，點擊通知套用漢化")
                 .setStyle(Notification.BigTextStyle().bigText(
-                    "讓遊戲完成原始語言資源下載與啟動驗證。看到標題畫面後，點擊通知套用漢化。"
+                    "看到遊戲標題畫面後，點擊此通知即可在背景套用漢化，不必切換畫面。"
                 ))
                 .setContentIntent(action)
                 .setAutoCancel(false)
@@ -90,7 +89,6 @@ class TranslationApplyService : Service() {
             val intent = Intent(context, TranslationApplyService::class.java).apply {
                 action = ACTION_APPLY
                 putExtra(EXTRA_PACK_PATH, packPath)
-                putExtra(EXTRA_MODE, PatchModeStore(context).read().name)
             }
             try { context.startForegroundService(intent) } catch (error: Exception) {
                 BackgroundApplyState.finish(error.message ?: "無法啟動套用", true)
@@ -99,7 +97,7 @@ class TranslationApplyService : Service() {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     private var running = false
     private var lastUpdate = 0L
@@ -129,7 +127,7 @@ class TranslationApplyService : Service() {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
 
     private fun progressNotification(done: Int, count: Int): Notification {
-        val text = if (count > 0) "正在寫入${TranslationRepository(this).targetLanguage().label}資源 · $done / $count 個檔案"
+        val text = if (count > 0) "正在套用語言資源 · $done / $count 個檔案"
             else "正在準備漢化文件"
         return baseNotification("正在套用漢化", text)
             .setOngoing(true)
@@ -149,11 +147,13 @@ class TranslationApplyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val packPath = intent?.getStringExtra(EXTRA_PACK_PATH)
-        if (intent?.action != ACTION_APPLY || packPath.isNullOrBlank()) {
+        if (running) return START_NOT_STICKY
+        val fromNotification = intent?.action == ACTION_NOTIFICATION_APPLY
+        if ((!fromNotification && intent?.action != ACTION_APPLY) || packPath.isNullOrBlank()) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (running) return START_NOT_STICKY
+        if (fromNotification && !BackgroundApplyState.begin(packPath)) return START_NOT_STICKY
         running = true
         manager.cancel(PREPARE_ID)
         manager.cancel(RESULT_ID)
@@ -169,30 +169,34 @@ class TranslationApplyService : Service() {
             var resultDetail = ""
             try {
                 val repository = TranslationRepository(this@TranslationApplyService)
-                check(intent.getStringExtra(EXTRA_MODE) == repository.patchMode().name) { "執行模式已變更，請重新套用" }
                 check(!repository.rootMode()) {
-                    "目前不是 Stellar 或容器模式"
+                    "目前不是 Stellar 無 Root 模式"
+                }
+                if (fromNotification) check(intent?.getStringExtra(EXTRA_LANGUAGE) == repository.targetLanguage().id) {
+                    "覆蓋語言已變更，請回 LCPatch 重新選擇漢化"
+                }
+                check(NativeStorageClient.status(this@TranslationApplyService) == "已授權") {
+                    "請先啟動 Stellar 並授權 LCPatch"
                 }
                 val entry = repository.downloaded().firstOrNull { it.path == packPath }
                     ?: error("找不到指定的已下載漢化包")
                 repository.apply(entry, nativeProgress = { done, count ->
                     reportProgress(done, count)
                 }, progress = { value -> BackgroundApplyState.progress(value) })
-                resultDetail = if (repository.patchMode() == PatchMode.CONTAINER) "容器漢化已準備完成，可啟動容器遊戲"
-                    else "已寫入 $completed / $total 個 JSON；可以切回原本的遊戲"
-                LogRepository.append(this@TranslationApplyService, "INFO",
-                    "translation.background_applied", resultDetail)
+                resultDetail = "已處理 $completed / $total 個 JSON"
+                runCatching { LogRepository.append(this@TranslationApplyService, "INFO",
+                    "translation.background_applied", resultDetail) }
             } catch (error: CancellationException) {
                 resultTitle = "漢化套用中斷"
                 resultDetail = "工作已中斷，可點擊通知回 LCPatch 重新套用"
             } catch (error: Throwable) {
                 resultTitle = "漢化套用失敗"
                 resultDetail = error.message ?: error.javaClass.simpleName
-                LogRepository.append(this@TranslationApplyService, "ERROR",
-                    "translation.background_apply_failed", resultDetail)
+                runCatching { LogRepository.append(this@TranslationApplyService, "ERROR",
+                    "translation.background_apply_failed", resultDetail) }
             } finally {
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                manager.notify(RESULT_ID, Notification.Builder(this@TranslationApplyService, RESULT_CHANNEL_ID)
+                runCatching { manager.notify(RESULT_ID, Notification.Builder(this@TranslationApplyService, RESULT_CHANNEL_ID)
                     .setSmallIcon(if (resultTitle == "漢化套用完成")
                         android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
                     .setContentTitle(resultTitle)
@@ -200,7 +204,7 @@ class TranslationApplyService : Service() {
                     .setContentIntent(openAppIntent())
                     .setAutoCancel(true)
                     .setStyle(Notification.BigTextStyle().bigText(resultDetail))
-                    .build())
+                    .build()) }
                 BackgroundApplyState.finish(resultDetail, resultTitle != "漢化套用完成")
                 running = false
                 stopSelf()

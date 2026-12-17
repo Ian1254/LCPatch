@@ -30,25 +30,32 @@ internal class NativeFileInstaller(private val localize: File) {
         return file
     }
 
-    private fun atomicCopy(source: File, destination: File) {
+    private fun unchanged(source: File, destination: File, left: ByteArray, right: ByteArray): Boolean {
+        if (!destination.isFile || source.length() != destination.length()) return false
+        source.inputStream().use { input ->
+            java.io.DataInputStream(destination.inputStream()).use { current ->
+                while (true) {
+                    val count = input.read(left)
+                    if (count < 0) return current.read() < 0
+                    current.readFully(right, 0, count)
+                    for (i in 0 until count) if (left[i] != right[i]) return false
+                }
+            }
+        }
+    }
+
+    private fun publish(source: File, destination: File) {
         require(destination.parentFile?.isDirectory == true || destination.parentFile?.mkdirs() == true) {
             "無法建立語言檔案目錄"
         }
-        val temporary = File(destination.parentFile, ".${destination.name}.lcpatch-writing")
+        // Both directories are on the same volume. Publish the staged file without copying it again.
+        FileOutputStream(source, true).use { it.fd.sync() }
+        source.setReadable(true, false)
         try {
-            FileOutputStream(temporary).use { output ->
-                source.inputStream().use { it.copyTo(output, 64 * 1024) }
-                output.fd.sync()
-            }
-            temporary.setReadable(true, false)
-            try {
-                Files.move(temporary.toPath(), destination.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            temporary.delete()
+            Files.move(source.toPath(), destination.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
@@ -63,6 +70,8 @@ internal class NativeFileInstaller(private val localize: File) {
         try {
             val paths = linkedSetOf<String>()
             var totalBytes = 0L
+            val buffer = ByteArray(64 * 1024)
+            val current = ByteArray(buffer.size)
             ZipInputStream(archive.buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
@@ -76,7 +85,7 @@ internal class NativeFileInstaller(private val localize: File) {
                     val output = checkedFile(stage, relative)
                     check(output.parentFile?.mkdirs() == true || output.parentFile?.isDirectory == true)
                     output.outputStream().use { destination ->
-                        val buffer = ByteArray(64 * 1024)
+                        val before = totalBytes
                         while (true) {
                             val count = zip.read(buffer)
                             if (count < 0) break
@@ -84,17 +93,22 @@ internal class NativeFileInstaller(private val localize: File) {
                             require(totalBytes <= 512L * 1024 * 1024) { "漢化文件過大" }
                             destination.write(buffer, 0, count)
                         }
+                        require(totalBytes > before) { "漢化文件為空" }
                     }
                 }
             }
             require(paths.isNotEmpty()) { "漢化包沒有 JSON 文件" }
-            for (relative in paths) {
+            val files = paths.map { relative ->
                 val destination = checkedFile(target, relative)
                 require(!destination.exists() || destination.isFile) { "語言資源路徑不是文件" }
+                var parent = requireNotNull(destination.parentFile)
+                while (!parent.exists()) parent = requireNotNull(parent.parentFile)
+                require(parent.isDirectory) { "語言資源目錄被文件佔用" }
+                checkedFile(stage, relative) to destination
             }
             progress(0, paths.size)
-            paths.forEachIndexed { index, relative ->
-                atomicCopy(checkedFile(stage, relative), checkedFile(target, relative))
+            files.forEachIndexed { index, (source, destination) ->
+                if (!unchanged(source, destination, buffer, current)) publish(source, destination)
                 if ((index + 1) % 10 == 0 || index + 1 == paths.size) {
                     progress(index + 1, paths.size)
                 }

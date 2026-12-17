@@ -28,21 +28,3 @@ Third-party components:
 
 The launcher artwork and third-party translation content are excluded from the
 LCPatch Apache-2.0 license grant.
-
-VirtualApp (third_party/virtualapp-upstream/):
-- Upstream: https://github.com/ServenScorpion/VirtualApp
-- Pinned upstream revision: ae7c4275096b6614fa1aa7befe326630fd3f8833
-- Imported with modifications from the supplied BYBUS/BYBUS-HEAD snapshot;
-  see third_party/virtualapp-upstream/UPSTREAM.txt.
-The pinned upstream revision has no repository-level license file. Individual
-Apache-2.0, MIT, Android Open Source Project, and other copyright/license headers
-remain in force. LCPatch's Apache-2.0 license does not relicense this component.
-Downstream users must independently determine permission to use and redistribute it.
-
-VirtualApp runtime dependencies:
-- DexMaker 2.28.6, Apache License 2.0: https://github.com/linkedin/dexmaker
-- XZ for Java 1.10, 0BSD: https://tukaani.org/xz/java.html
-- HiddenApiBypass 6.1, Apache License 2.0: https://github.com/LSPosed/AndroidHiddenApiBypass
-
-platform-stubs contains compile-time Android framework API declarations imported
-from BYBUS. It is a compileOnly dependency and is not packaged in the APK.
