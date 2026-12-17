@@ -59,7 +59,8 @@ internal class NativeFileInstaller(private val localize: File) {
         }
     }
 
-    fun applyOverlay(archive: InputStream, language: String, progress: (Int, Int) -> Unit = { _, _ -> }) {
+    fun applyOverlay(archive: InputStream, language: String, launch: (() -> Boolean)? = null,
+        progress: (Int, Int) -> Unit = { _, _ -> }) {
         val target = languageDirectory(language)
         require(target.isDirectory && target.listFiles()?.isNotEmpty() == true) {
             "請先在遊戲下載 ${language.uppercase()} 語言資源"
@@ -105,6 +106,13 @@ internal class NativeFileInstaller(private val localize: File) {
                 while (!parent.exists()) parent = requireNotNull(parent.parentFile)
                 require(parent.isDirectory) { "語言資源目錄被文件佔用" }
                 checkedFile(stage, relative) to destination
+            }
+            if (launch != null) {
+                awaitLanguageRefresh(files.map { it.second }, launch)
+                check(stage.isDirectory && files.all { it.first.isFile }) { "遊戲更新已移除暫存檔，請重新套用" }
+                require(target.isDirectory && files.all { !it.second.exists() || it.second.isFile }) {
+                    "遊戲更新後語言目錄已變更"
+                }
             }
             progress(0, paths.size)
             files.forEachIndexed { index, (source, destination) ->

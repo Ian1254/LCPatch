@@ -446,6 +446,8 @@ class TranslationRepository(private val context: Context) {
     suspend fun apply(
         entry: DownloadedTranslation,
         nativeProgress: ((Int, Int) -> Unit)? = null,
+        launchGame: Boolean = false,
+        onLaunchReady: () -> Boolean = { false },
         progress: suspend (ApplyProgress) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         progress(ApplyProgress("正在讀取已下載漢化",0,0))
@@ -463,12 +465,13 @@ class TranslationRepository(private val context: Context) {
                     NativeStorageClient.use(context) { service ->
                         ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                             val callback = object : INativeProgressCallback.Stub() {
+                                override fun onGameLaunchReady(): Boolean = launchGame && onLaunchReady()
                                 override fun onProgress(completed: Int, total: Int) {
                                     nativeProgress?.invoke(completed, total)
                                 }
                             }
                             check(!rootMode() && targetLanguage() == language) { "套用設定已變更，請重試" }
-                            val error = service.apply(descriptor, language.id, callback)
+                            val error = service.apply(descriptor, language.id, launchGame, callback)
                             check(error.isEmpty()) { error }
                         }
                     }

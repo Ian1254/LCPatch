@@ -3,6 +3,6 @@ import android.os.ParcelFileDescriptor;
 import com.lcpatch.INativeProgressCallback;
 
 interface INativeStorageService {
-    String apply(in ParcelFileDescriptor archive, String language, INativeProgressCallback callback) = 1;
+    String apply(in ParcelFileDescriptor archive, String language, boolean launchGame, INativeProgressCallback callback) = 2;
     void destroy() = 16777114;
 }

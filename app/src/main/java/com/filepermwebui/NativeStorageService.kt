@@ -22,11 +22,13 @@ class NativeStorageService : INativeStorageService.Stub() {
     @Synchronized override fun apply(
         archive: ParcelFileDescriptor,
         language: String,
+        launchGame: Boolean,
         callback: INativeProgressCallback
     ): String = try {
         require(language in setOf("jp", "kr"))
         ParcelFileDescriptor.AutoCloseInputStream(archive).use { input ->
-            installer().applyOverlay(input, language) { completed, total ->
+            val start = if (launchGame) ({ callback.onGameLaunchReady() }) else null
+            installer().applyOverlay(input, language, start) { completed, total ->
                 // Notification UI must not be able to interrupt a file transaction.
                 runCatching { callback.onProgress(completed, total) }
             }

@@ -1,6 +1,5 @@
 package com.lcpatch
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
@@ -47,40 +46,48 @@ class RootlessTest {
             .remove("native_active_jp_source_path").commit()
     }
 
-    @Test fun notificationTargetsPrivateServiceWithoutOpeningActivity() {
-        val manager = context.getSystemService(NotificationManager::class.java)
+    @Test fun missingStellarReleasesTheTaskAndRecordsFailure() {
+        if (NativeStorageClient.managerInstalled(context)) return
+        val revision = BackgroundApplyState.state.value.revision
+        val activity = InstrumentationRegistry.getInstrumentation().startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
         try {
-            TranslationApplyService.prepare(context, "test-pack")
-            val deadline = SystemClock.elapsedRealtime() + 5000
-            while (manager.activeNotifications.none { it.id == 12403 } &&
-                SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100)
-            val action = manager.activeNotifications.single { it.id == 12403 }.notification.contentIntent
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                assertFalse(action.isActivity)
-                assertTrue(action.isImmutable)
-                assertTrue(action.isForegroundService)
-            }
-            val component = android.content.ComponentName(context, TranslationApplyService::class.java)
-            assertFalse(context.packageManager.getServiceInfo(component, 0).exported)
-            if (!NativeStorageClient.managerInstalled(context)) {
-                val revision = BackgroundApplyState.state.value.revision
-                val activity = InstrumentationRegistry.getInstrumentation().startActivitySync(
-                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                try {
-                    action.send()
-                    val limit = SystemClock.elapsedRealtime() + 10000
-                    while (BackgroundApplyState.state.value.revision == revision &&
-                        SystemClock.elapsedRealtime() < limit) SystemClock.sleep(100)
-                    val result = BackgroundApplyState.state.value
-                    assertTrue(result.failed && !result.busy)
-                    assertTrue(result.result.orEmpty().contains("Stellar"))
-                    assertTrue(LogRepository(context).read().any { it.code == "translation.background_apply_failed" })
-                } finally { activity.finish() }
-            }
-        } finally {
-            TranslationApplyService.cancelPreparation(context)
-        }
+            activity.runOnUiThread { TranslationApplyService.start(context, "test-pack", launchGame = true) }
+            val limit = SystemClock.elapsedRealtime() + 10000
+            while (BackgroundApplyState.state.value.revision == revision &&
+                SystemClock.elapsedRealtime() < limit) SystemClock.sleep(100)
+            val result = BackgroundApplyState.state.value
+            assertTrue(result.failed && !result.busy)
+            assertTrue(result.result.orEmpty().contains("Stellar"))
+            assertNull(result.launchRequest)
+            assertTrue(LogRepository(context).read().any { it.code == "translation.background_apply_failed" })
+        } finally { activity.finish() }
+    }
+
+    @Test fun automaticApplyWaitsForResourceReplacement() {
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "refresh").toFile()
+        try {
+            val original = File(dir, "jp/JP_Example.json").apply { parentFile.mkdirs(); writeText("old") }
+            val archive = ByteArrayOutputStream().also { out ->
+                ZipOutputStream(out).use { zip ->
+                    zip.putNextEntry(ZipEntry("JP_Example.json"))
+                    zip.write("translated".toByteArray())
+                    zip.closeEntry()
+                }
+            }.toByteArray()
+            val start = SystemClock.elapsedRealtime()
+            var launched = 0L
+            NativeFileInstaller(dir).applyOverlay(archive.inputStream(), "jp", launch = {
+                launched = SystemClock.elapsedRealtime()
+                assertEquals("old", original.readText())
+                original.writeText("updated")
+                true
+            })
+            val finish = SystemClock.elapsedRealtime()
+            android.util.Log.i("TestRunner", "Prepared in ${launched-start} ms, refresh and apply in ${finish-launched} ms")
+            assertEquals("translated", original.readText())
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun repeatOverlayPreservesIdenticalFilesAndRepairsChangedContent() {

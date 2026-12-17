@@ -777,7 +777,7 @@ internal data class OverviewUiState(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun SystemTranslationPanel(state: OverviewUiState, onEnabled: (Boolean) -> Unit,
     onLaunch: () -> Unit, onDownload: () -> Unit, workProgress: ApplyProgress? = null, selectedPack: DownloadedTranslation? = null,
-    waitingForGame: Boolean = false, onChoosePack: (() -> Unit)? = null,
+    onChoosePack: (() -> Unit)? = null,
     hasPackUpdate: Boolean = false, packMenu: @Composable () -> Unit = {},
     downloadedUpdate: DownloadedTranslation? = null, onApplyUpdate: (DownloadedTranslation) -> Unit = {}) {
     val selected = state.name != "尚未選擇"
@@ -797,14 +797,13 @@ internal data class OverviewUiState(
                         if (onChoosePack != null) Icon(SystemGlyph.Chevron.vector(), null, Modifier.size(18.dp).rotate(90f),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
-                    if (selected || workProgress != null || waitingForGame) {
+                    if (selected || workProgress != null) {
                         Spacer(Modifier.width(12.dp))
                         val healthy=state.enabled && (!state.rootMode || state.ready && state.fontReady)
-                        val loading = workProgress != null || waitingForGame || (state.enabled && state.checkingRuntime)
+                        val loading = workProgress != null || (state.enabled && state.checkingRuntime)
                         SystemStatusLabel(
                             text = when {
                                 workProgress != null -> "正在套用"
-                                waitingForGame -> "等待套用"
                                 !state.enabled -> "已停用"
                                 state.checkingRuntime -> "正在檢查"
                                 healthy -> "已啟用"
@@ -827,7 +826,6 @@ internal data class OverviewUiState(
                 SystemSecondaryButton("套用已下載更新", { onApplyUpdate(downloadedUpdate) },
                     Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = !state.busy)
             }
-            if(waitingForGame) Text("遊戲進入標題畫面後，點擊通知套用漢化",fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(bottom=12.dp),color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             if(workProgress != null) SystemLanguageProgress(workProgress)
             SystemButton(if (state.gameInstalled) onLaunch else onDownload, Modifier.fillMaxWidth(), enabled = !state.busy) {
                 Text(if (state.gameInstalled) "啟動遊戲" else "取得漢化資源", fontSize = 16.sp, fontWeight = FontWeight.Medium)

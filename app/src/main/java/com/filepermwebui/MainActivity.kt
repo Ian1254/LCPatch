@@ -1,7 +1,5 @@
 package com.lcpatch
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
@@ -168,15 +166,6 @@ class MainActivity : ComponentActivity() {
                 App(themeMode, systemUiStyle, { value -> systemUiStyle = value; appPrefs.edit().putString("system_ui_style", value.id).apply() }) { value -> themeMode = value; appPrefs.edit().putString("theme_mode", value).apply() }
             }
         }
-    }
-
-    private suspend fun prepareStellarGuide(packPath: String) {
-        check(NativeStorageClient.status(this@MainActivity) == "已授權") { "請先授權 Stellar" }
-        check(packageManager.getLaunchIntentForPackage(LogProvider.GAME) != null) {
-            "找不到遊戲啟動入口"
-        }
-        TranslationApplyService.prepare(this, packPath)
-        launchGame()
     }
 
     @Composable
@@ -506,6 +495,15 @@ class MainActivity : ComponentActivity() {
         fun checkRootStatus() {
             refreshRootStatus(showNotice = true)
         }
+        LaunchedEffect(backgroundApply.launchRequest) {
+            val request = backgroundApply.launchRequest ?: return@LaunchedEffect
+            if (request.isDone) return@LaunchedEffect
+            val launched = runCatching {
+                check(!rootMode && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                startActivity(packageManager.getLaunchIntentForPackage(LogProvider.GAME) ?: throw ActivityNotFoundException())
+            }.isSuccess
+            request.complete(launched)
+        }
         LaunchedEffect(backgroundApply.revision) {
             if (backgroundApply.result != null && backgroundApply.revision > taskState.consumedBackgroundRevision) {
                 taskState.consumedBackgroundRevision = backgroundApply.revision
@@ -552,63 +550,33 @@ class MainActivity : ComponentActivity() {
         fun navigateBack() {
             applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateBack())
         }
-        var permissionReapplyPath by rememberSaveable { mutableStateOf<String?>(null) }
-        var resumeLaunchAfterPermission by rememberSaveable { mutableStateOf(false) }
-        var launchSelectedGame: () -> Unit = {}
-        fun startNativeApply(path: String) {
-            runCatching { TranslationApplyService.start(this@MainActivity, path) }
-                .onFailure {
-                    nativeDownloadEntryKey = null
-                    taskState.error(it.message ?: "無法啟動套用")
-                }
-        }
-        val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            val resume = resumeLaunchAfterPermission
-            resumeLaunchAfterPermission = false
-            val reapplyPath = permissionReapplyPath
-            permissionReapplyPath = null
-            if (granted && reapplyPath != null) {
-                if (!applying && installingEntryKey == null) startNativeApply(reapplyPath)
-                else nativeDownloadEntryKey = null
-            } else if (granted && resume) launchSelectedGame()
-            else if (resume || reapplyPath != null) {
+        fun startNativeApply(path: String, launch: Boolean = false) {
+            try {
+                TranslationApplyService.start(this@MainActivity, path, launch)
+            } catch (error: Exception) {
                 nativeDownloadEntryKey = null
-                taskState.error("需要通知權限才能套用")
+                taskState.error(error.message ?: "無法啟動套用")
             }
         }
-        launchSelectedGame = launch@{
+        val launchSelectedGame: () -> Unit = launch@{
             if (applying || installingEntryKey != null) return@launch
             if (rootMode) { launchGame(); return@launch }
-            val pack = downloadedPacks.firstOrNull { it.path == selectedStellarPath }
-                ?: downloadedPacks.firstOrNull { it.name == activeName }
-            if (pack == null) { launchGame(); return@launch }
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                resumeLaunchAfterPermission = true
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val path = selectedStellarPath ?: activePackPath
+            if (path == null || (downloadedPacks.isNotEmpty() && downloadedPacks.none { it.path == path })) {
+                launchGame()
                 return@launch
             }
-            localApplying = true
-            taskState.launchTask {
-                try {
-                    prepareStellarGuide(pack.path)
-                    taskState.info("遊戲進入標題畫面後，點擊通知在背景套用漢化")
-                } catch (error: Exception) { taskState.error(error.message ?: "無法準備漢化") }
-                finally { localApplying = false }
+            if (packageManager.getLaunchIntentForPackage(LogProvider.GAME) == null) {
+                taskState.error("找不到遊戲啟動入口")
+                return@launch
             }
+            startNativeApply(path, launch = true)
         }
         fun applyNativePack(path: String) {
-            if(applying || installingEntryKey != null) return
-            if (NativeStorageClient.status(this@MainActivity) != "已授權") {
-                nativeDownloadEntryKey = null
-                taskState.error("請先授權 Stellar")
-                return
-            }
-            selectedStellarPath=path
-            appPrefs.edit().putString(selectionKey,path).apply()
-            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
-                permissionReapplyPath=path
-                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else startNativeApply(path)
+            if (applying || installingEntryKey != null) return
+            selectedStellarPath = path
+            appPrefs.edit().putString(selectionKey, path).apply()
+            startNativeApply(path)
         }
         fun applySavedPack(pack: DownloadedTranslation) {
             if (applying || downloadEntryKey != null) return
@@ -703,7 +671,6 @@ class MainActivity : ComponentActivity() {
         }
         fun changeTargetLanguage(language: OverrideLanguage) {
             if (applying || installingEntryKey != null || language == targetLanguage) return
-            TranslationApplyService.cancelPreparation(this@MainActivity)
             val previousLanguage = targetLanguage
             targetLanguage = language
             translations.setTargetLanguage(language)
@@ -848,7 +815,6 @@ class MainActivity : ComponentActivity() {
                     localApplying=true
                     taskState.launchTask {
                         try {
-                            TranslationApplyService.cancelPreparation(this@MainActivity)
                             val failures=mutableListOf<String>()
                             targets.forEach {entry ->
                                 try {translations.deleteDownloaded(entry)} catch(error: kotlinx.coroutines.CancellationException) {throw error}
@@ -912,7 +878,6 @@ class MainActivity : ComponentActivity() {
                                     selectedIndex = if (rootMode) 1 else 0,
                                     onSelectedIndexChange = { index ->
                                         translations.setRootMode(index == 1)
-                                        TranslationApplyService.cancelPreparation(this@MainActivity)
                                         rootMode = translations.rootMode()
                                         if (!rootMode && targetLanguage.id == "en") {
                                             targetLanguage = TranslationRepository.LANGUAGES.first()
@@ -964,7 +929,6 @@ class MainActivity : ComponentActivity() {
                                 onLaunch = launchSelectedGame,
                                 loadReady = stellarStatus == "已授權",
                                 workProgress = applyProgress,
-                                waitingForGame = backgroundApply.waiting,
                                 onChoosePack = { packMenuLoading = true; packMenuOpen = true },
                                 selectedPack = if(!rootMode) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
                                 hasPackUpdate = catalog.any {
@@ -1229,7 +1193,7 @@ class MainActivity : ComponentActivity() {
             renderNotice()
             val promptedRelease = latestRelease?.takeIf {
                 showUpdatePrompts && page == OVERVIEW && !packMenuOpen && !checkingUpdate &&
-                    !applying && downloadEntryKey == null && !backgroundApply.waiting && updateProgress == null &&
+                    !applying && downloadEntryKey == null && updateProgress == null &&
                     it.version != dismissedUpdateVersion && updates.isNewer(it.version, BuildConfig.VERSION_NAME)
             }
             if (promptedRelease != null) {
@@ -1264,7 +1228,7 @@ class MainActivity : ComponentActivity() {
         translationEnabled: Boolean, onTranslationEnabled: (Boolean) -> Unit,
         targetLanguage: OverrideLanguage, runtimeInspection: RuntimeInspection, activeVersion: String?, checkingRuntime: Boolean,
         onDownload: () -> Unit, onDownloaded: () -> Unit, onLaunch: () -> Unit, loadReady: Boolean, workProgress: ApplyProgress?,
-        waitingForGame: Boolean, onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
+        onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
         hasPackUpdate: Boolean, downloadedUpdate: DownloadedTranslation?, onApplyUpdate: (DownloadedTranslation) -> Unit,
         packMenu: @Composable () -> Unit
     ) {
@@ -1272,7 +1236,7 @@ class MainActivity : ComponentActivity() {
             rootMode, game.installed, game.version, busy, scopeStatus, rootStatus, loadStatus,
             runtimeInspection.ready, runtimeInspection.fontReady, runtimeInspection.jsonFiles, translations.pcCoverageSummary(),
             if (rootMode) runtimeInspection.version ?: activeVersion else activeVersion, loadReady, checkingRuntime)
-        item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack, waitingForGame,
+        item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
         item { SystemQuickActions(onDownload, onDownloaded) }
         item { SystemSectionLabel("運作狀態") }
@@ -1439,7 +1403,7 @@ class MainActivity : ComponentActivity() {
         onRequestRoot: () -> Unit,
         onDone: () -> Unit
     ) {
-        if (!rootMode) item { InfoCard("無 root 使用方式", "下載後直接套用漢化。Stellar 可在通知查看進度；需要再次套用時，等遊戲標題畫面顯示後點擊通知。") }
+        if (!rootMode) item { InfoCard("無 root 使用方式", "授權 Stellar 並下載漢化包後，點擊「啟動遊戲」即可套用漢化並開啟遊戲。") }
         if (rootMode) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
         if (rootMode) item {
             Card(insideMargin = PaddingValues(18.dp)) {

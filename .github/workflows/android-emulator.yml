@@ -36,10 +36,22 @@ jobs:
           sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          echo no | avdmanager create avd -n rootless -k 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader_indirect > emulator.log 2>&1 &
-          trap 'tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; adb emu kill || true' EXIT
-          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd -f -n rootless -p "$ANDROID_AVD_HOME/rootless.avd" -k 'system-images;android-35;google_apis;x86_64' <<< no
+          if [ ! -f "$ANDROID_AVD_HOME/rootless.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/rootless.avd" > "$ANDROID_AVD_HOME/rootless.ini"
+          fi
+          test -f "$ANDROID_AVD_HOME/rootless.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x rootless
+          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader > emulator.log 2>&1 &
+          pid=$!
+          trap 'tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; timeout 5 adb emu kill || true' EXIT
+          until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
+            kill -0 "$pid"
+            test "$SECONDS" -lt 300
+            sleep 3
+          done
           adb shell input keyevent 82
           adb install -g app/build/outputs/apk/debug/app-debug.apk
           adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
