@@ -1307,14 +1307,16 @@ class MainActivity : ComponentActivity() {
                             .background(MiuixTheme.colorScheme.surface)
                     ) {
                         if (topLevelScreen) {
-                            HorizontalPager(
-                                state = pagerState,
-                                modifier = Modifier.fillMaxSize(),
-                                beyondViewportPageCount = 1,
-                                userScrollEnabled = false,
-                                key = { topPages[it] }
-                            ) { index ->
-                                renderPage(topPages[index], padding)
+                            // Keep the lazy item provider and its page count in the same composition.
+                            key(pagerState) {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    beyondViewportPageCount = 1,
+                                    userScrollEnabled = false
+                                ) { index ->
+                                    topPages.getOrNull(index)?.let { renderPage(it, padding) }
+                                }
                             }
                         } else {
                             renderPage(animatedShell, padding)
