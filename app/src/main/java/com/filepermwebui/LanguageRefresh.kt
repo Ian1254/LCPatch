@@ -24,6 +24,7 @@ internal fun awaitLanguageRefresh(
     timeoutMs: Long = 120_000
 ) {
     val initial = files.map(::stamp)
+    val seen = BooleanArray(files.size) { initial[it] != null }
     check(launch()) { "無法啟動遊戲，請在 LCPatch 前景重新啟動" }
     val start = clock()
     var previous = initial
@@ -31,17 +32,21 @@ internal fun awaitLanguageRefresh(
     var changed = false
     var stable = 0
     while (clock() - start < timeoutMs) {
-        pause(if (changed) 750 else 1200)
+        val remaining = timeoutMs - (clock() - start)
+        if (remaining <= 0) break
+        pause(minOf(if (changed) 750L else 1200L, remaining))
+        if (clock() - start >= timeoutMs) break
         val current = files.map(::stamp)
         if (current != previous) {
+            for (i in current.indices) if (current[i] != null) seen[i] = true
             changed = current.indices.any { current[it] != null && current[it] != initial[it] }
             lastChange = clock()
             stable = 0
             previous = current
         } else if (changed && ++stable >= 3 && clock() - lastChange >= 2200) {
             if (current.indices.all { i ->
-                current[i]?.let { it.size > 0 } ?: (initial[i] == null)
-            }) return
+                current[i]?.let { it.size > 0 } ?: !seen[i]
+            } && clock() - start < timeoutMs) return
         }
     }
     error("未偵測到穩定的語言檔更新，已停止本次自動套用")

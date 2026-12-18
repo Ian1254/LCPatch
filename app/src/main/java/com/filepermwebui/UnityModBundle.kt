@@ -125,16 +125,36 @@ internal class UnityModBundle private constructor(
         ByteArray(minOf(entry.size, limit)).also { f.readFully(it) }
     }
 
-    // Append pixels to the last resource stream. All other object offsets and references stay intact.
-    fun replace(entry: TextureEntry, texture: ModTexture, rgba: ByteArray) {
-        val stream = entries.last()
-        require(stream.name.endsWith(".resS") && entries.first().offset + entries.first().size <= stream.offset)
-        val bytes = read(entry)
+    private val stream = entries.last().takeIf { last ->
+        last.name.endsWith(".resS") && entries.dropLast(1).all { it.offset + it.size <= last.offset }
+    }
+
+    // Only select textures backed by the resource stream that save() can extend.
+    fun mobileTexture(entry: TextureEntry): ModTexture? = mobileTexture(read(entry, 704))
+
+    private fun mobileTexture(bytes: ByteArray): ModTexture? {
+        val stream = stream ?: return null
+        val texture = ModTexture.parse(bytes, mobile = true) ?: return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val p = (buf.int + 7) and -4
-        require(p in 4..384 && buf.getInt(p + 4) == texture.width && buf.getInt(p + 8) == texture.height)
-        require(buf.getInt(p + 88) == 0 && buf.getInt(p + 100) > 0 && buf.getInt(p + 104) in 1..256)
-        require(bytes.decodeToString(p + 108, p + 108 + buf.getInt(p + 104)).endsWith("/" + stream.name))
+        val offset = buf.getLong(p + 92)
+        val length = buf.getInt(p + 104)
+        if (texture.pixelSize <= 0 || offset !in 0L..(stream.size - texture.pixelSize) ||
+            length !in 1..256 || p + 108 + length > bytes.size) return null
+        if (!bytes.decodeToString(p + 108, p + 108 + length).endsWith("/" + stream.name)) return null
+        return texture
+    }
+
+    // Append pixels to the last resource stream. All other object offsets and references stay intact.
+    fun replace(entry: TextureEntry, texture: ModTexture, rgba: ByteArray) {
+        val stream = requireNotNull(stream)
+        val bytes = read(entry, 704)
+        val current = mobileTexture(bytes)
+        require(current != null && current.key == texture.key &&
+            current.width == texture.width && current.height == texture.height) { "遊戲資源已變更，請重試" }
+        require(rgba.size == texture.width * texture.height * 4)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val p = (buf.int + 7) and -4
         RandomAccessFile(data, "rw").use { f ->
             val offset = (f.length() + 15) and -16L
             require(offset + rgba.size <= 768L shl 20 && offset >= stream.offset + stream.size)

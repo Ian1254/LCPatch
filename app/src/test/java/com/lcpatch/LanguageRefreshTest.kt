@@ -25,6 +25,37 @@ class LanguageRefreshTest {
         assertTrue(tick >= 12)
     }
 
+    @Test fun waitsForANewFileThatDisappearsDuringDownload() {
+        val first = folder.newFile("JP_First.json")
+        val second = java.io.File(folder.root, "JP_New.json")
+        val optional = java.io.File(folder.root, "JP_Optional.json")
+        var tick = 0
+        var ms = 0L
+        awaitLanguageRefresh(listOf(first, second, optional), { true }, { ms }, { duration ->
+            ms += duration
+            when (++tick) {
+                1 -> { first.writeText("new"); second.writeText("temporary") }
+                2 -> assertTrue(second.delete())
+                7 -> second.writeText("complete")
+            }
+        })
+        assertTrue(tick >= 10)
+        assertEquals("complete", second.readText())
+        assertFalse(optional.exists())
+    }
+
+    @Test fun cannotPublishAfterTimeoutDuringStabilityCheck() {
+        val first = folder.newFile("KR_First.json")
+        var ms = 0L
+        assertThrows(IllegalStateException::class.java) {
+            awaitLanguageRefresh(listOf(first), { true }, { ms }, { duration ->
+                if (ms == 0L) first.writeText("download")
+                ms += duration
+            }, 3300L)
+        }
+        assertEquals(3300L, ms)
+    }
+
     @Test fun noUpdateAndFailedLaunchDoNotTriggerAWrite() {
         val file = folder.newFile("KR_Test.json").apply { writeText("original") }
         var ms = 0L

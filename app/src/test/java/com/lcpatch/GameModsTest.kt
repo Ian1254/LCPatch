@@ -89,7 +89,7 @@ class GameModsTest {
     }
 
 
-    private fun mobileBundle(name: String, pcData: ByteArray? = null): File {
+    private fun mobileBundle(name: String, pcData: ByteArray? = null, offset: Long = 0, pathLength: Int? = null): File {
         val m = ByteBuffer.allocate(640).order(ByteOrder.BIG_ENDIAN)
         m.putInt(8, 22).putLong(32, 128)
         m.position(48)
@@ -105,7 +105,8 @@ class GameModsTest {
         m.putInt(p + 4, 4).putInt(p + 8, 4).putInt(p + 20, 50).putInt(p + 100, 16)
         val stream = "archive:/CAB/CAB.resS"
         m.position(p + 104)
-        m.putInt(stream.length).put(stream.toByteArray())
+        m.putInt(pathLength ?: stream.length).put(stream.toByteArray())
+        m.putLong(p + 92, offset)
         if (pcData != null) {
             m.position(128)
             m.put(pcData)
@@ -163,7 +164,12 @@ class GameModsTest {
         val hash = "b".repeat(32)
         val path = MOD_CACHE + "c".repeat(32) + "/$hash/__data"
         val out = temp.newFolder()
-        val result = prepareModOverlay(store, "p10810_sd_assets_all_$hash.bundle", listOf(path), out, temp.newFile()) { bundle }
+        var reads = 0
+        val result = prepareModOverlay(store, "p10810_sd_assets_all_$hash.bundle", listOf(path, path), out, temp.newFile()) {
+            reads++
+            bundle
+        }
+        assertEquals(1, reads)
         assertEquals(1, result.placed)
         assertArrayEquals(original, bundle.readBytes())
         val raw = temp.newFile()
@@ -173,6 +179,23 @@ class GameModsTest {
         assertEquals(4, tex.format)
         assertEquals(64, tex.pixelSize)
         assertArrayEquals(byteArrayOf(-1,0,0,-1), raw.readBytes().copyOfRange(640,644))
+        val direct = MOD_CACHE + group + "/$hash/__data"
+        val stale = MOD_CACHE + group + "/" + "d".repeat(32) + "/__data"
+        val active = prepareModOverlay(store, "p10810_sd_assets_all_$hash.bundle", listOf(stale, direct),
+            temp.newFolder(), temp.newFile()) {
+            assertEquals(direct, it)
+            bundle
+        }
+        assertEquals(1, active.placed)
+        assertEquals(0, active.conflicts)
+    }
+
+    @Test fun skipsBrokenResourceReferencesBeforeSelectingATexture() {
+        for (file in listOf(mobileBundle("Demo", offset = -1), mobileBundle("Demo", offset = 120),
+            mobileBundle("Demo", pathLength = 245), mobileBundle("Demo", pathLength = 3))) {
+            val bundle = UnityModBundle.open(file, temp.newFile())
+            assertNull(bundle.mobileTexture(bundle.textures().single()))
+        }
     }
 
     @Test fun truncatedBankAndDamagedZipLeaveExistingModsIntact() {

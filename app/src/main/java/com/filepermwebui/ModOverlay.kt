@@ -21,6 +21,7 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
     val mods = store.list().filter { it.enabled }
     val tiles = mutableListOf<PcTile>()
     val banks = linkedMapOf<String, File>()
+    val inventoryPaths = inventory.toHashSet()
     var skipped = mods.sumOf { it.skipped }
     var conflicts = 0
     for (mod in mods) {
@@ -29,7 +30,7 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
         for (source in sources.sortedBy { it.name }) {
             if (bankName.matches(source.name)) {
                 val path = MOD_AUDIO + source.name
-                if (path !in inventory) skipped++
+                if (path !in inventoryPaths) skipped++
                 else if (banks.put(path, source) != null) conflicts++
             } else {
                 val head = source.inputStream().use { input ->
@@ -43,6 +44,10 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
         }
     }
     for ((path, source) in banks) source.copyTo(File(output, path))
+    if (tiles.isEmpty()) {
+        require(mods.isEmpty() || banks.isNotEmpty()) { "找不到可配對的手機版資源，已保留上次套用結果" }
+        return ModResult(banks.size, skipped, conflicts)
+    }
     val heroes = characterBundle.findAll(catalog).associate { it.groupValues[2] to it.groupValues[1] }
     val uniqueHeroes = tiles.groupBy { it.mod }.mapValues { (_, files) ->
         files.mapNotNull { it.texture.identity }.distinct().singleOrNull()
@@ -50,22 +55,34 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
     val groups = tiles.groupBy { it.mod to it.group }.mapValues { (key, files) ->
         files.mapNotNull { it.texture.identity }.toSet().ifEmpty { setOfNotNull(uniqueHeroes[key.first]) }
     }
-    val bundles = inventory.mapNotNull { cacheEntry.matchEntire(it) }
+    val byGroup = tiles.groupBy { it.group }
+    val byHero = mutableMapOf<String, MutableList<PcTile>>()
+    for (tile in tiles) for (hero in groups.getValue(tile.mod to tile.group)) {
+        byHero.getOrPut(hero) { mutableListOf() }.add(tile)
+    }
+    val bundles = inventoryPaths.mapNotNull { cacheEntry.matchEntire(it) }
+        .groupBy { it.groupValues[1] }
     val matches = mutableMapOf<PcTile, MutableList<Pair<String, TextureEntry>>>()
+    var lastPath: String? = null
+    var lastBundle: UnityModBundle? = null
     // Scan only a matching cache group or the two catalog bundles of the same character.
-    for (match in bundles) {
-        val hero = heroes[match.groupValues[2]]
-        val candidates = tiles.filter {
-            it.group == match.groupValues[1] || (hero != null && hero in groups.getValue(it.mod to it.group))
-        }
-        if (candidates.isEmpty()) continue
-        val bundle = UnityModBundle.open(fetch(match.value), scratch)
-        val byKey = candidates.groupBy { it.texture.key }
-        for (entry in bundle.textures()) {
-            val mobile = ModTexture.parse(bundle.read(entry), mobile = true) ?: continue
-            for (pc in byKey[mobile.key].orEmpty()) {
-                if (pc.texture.width == mobile.width && pc.texture.height == mobile.height)
-                    matches.getOrPut(pc) { mutableListOf() }.add(match.value to entry)
+    for ((group, versions) in bundles) {
+        val active = versions.filter { it.groupValues[2] in heroes }
+        for (match in active.ifEmpty { versions }) {
+            val hero = heroes[match.groupValues[2]]
+            val direct = byGroup[group].orEmpty()
+            val related = hero?.let { byHero[it] }.orEmpty()
+            if (direct.isEmpty() && related.isEmpty()) continue
+            val byKey = (direct + related).distinct().groupBy { it.texture.key }
+            val bundle = UnityModBundle.open(fetch(match.value), scratch)
+            lastPath = match.value
+            lastBundle = bundle
+            for (entry in bundle.textures()) {
+                val mobile = bundle.mobileTexture(entry) ?: continue
+                for (pc in byKey[mobile.key].orEmpty()) {
+                    if (pc.texture.width == mobile.width && pc.texture.height == mobile.height)
+                        matches.getOrPut(pc) { mutableListOf() }.add(match.value to entry)
+                }
             }
         }
     }
@@ -77,12 +94,13 @@ internal fun prepareModOverlay(store: GameModStore, catalog: String, inventory: 
         if (target == null) skipped++
         else if (selected.put(target, pc) != null) conflicts++
     }
-    for ((path, changes) in selected.entries.groupBy { it.key.first }) {
-        val bundle = UnityModBundle.open(fetch(path), scratch)
+    val byPath = selected.entries.groupBy { it.key.first }
+    // Reuse the expanded scratch file before opening any other selected bundle.
+    for (path in byPath.keys.sortedByDescending { it == lastPath }) {
+        val changes = byPath.getValue(path)
+        val bundle = if (path == lastPath) requireNotNull(lastBundle) else UnityModBundle.open(fetch(path), scratch)
         for ((key, pc) in changes) {
             val entry = key.second
-            val current = ModTexture.parse(bundle.read(entry), mobile = true)
-            require(current?.key == pc.texture.key) { "遊戲資源已變更，請重試" }
             bundle.replace(entry, pc.texture, pc.texture.rgba(pc.file.readBytes()))
         }
         bundle.save(File(output, path))
