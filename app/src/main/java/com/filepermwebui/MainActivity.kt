@@ -565,7 +565,7 @@ class MainActivity : ComponentActivity() {
         }
         var pendingMode by remember { mutableStateOf<ModeSwitch?>(null) }
         fun switchMode(plan: ModeSwitch) {
-            if (localApplying || backgroundApply.busy || downloadEntryKey != null || plan.root == rootMode) return
+            if (localApplying || BackgroundApplyState.state.value.busy || downloadEntryKey != null || plan.root == rootMode) return
             localApplying = true
             localApplyProgress = ApplyProgress("正在切換運作模式", 0, 0)
             taskState.launchTask {
@@ -682,7 +682,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val launchSelectedGame: () -> Unit = launch@{
-            if (applying || installingEntryKey != null) return@launch
+            if (localApplying || BackgroundApplyState.state.value.busy || installingEntryKey != null) return@launch
             if (rootMode) { launchGame(); return@launch }
             val path = selectedStellarPath ?: activePackPath
             if (path == null || (downloadedPacks.isNotEmpty() && downloadedPacks.none { it.path == path })) {
@@ -1664,15 +1664,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchGame() {
-        Thread({
-            val prepared = runCatching { translations.prepareGameLaunch() }.getOrDefault(false)
-            if (!prepared) LogRepository.append(this, "ERROR", "game.prepare_failed", "啟動前無法同步漢化；將以遊戲現有文件啟動")
-            if (translations.rootMode()) Thread.sleep(350)
-            runOnUiThread {
-                try { openLimbus() }
-                catch (_: ActivityNotFoundException) { LogRepository.append(this, "ERROR", "game.missing", "找不到遊戲啟動入口") }
+        mainTasks.launchGame(prepare = {
+            withContext(Dispatchers.IO) {
+                val prepared = runCatching { translations.prepareGameLaunch() }.getOrDefault(false)
+                if (translations.rootMode()) delay(350)
+                prepared
             }
-        }, "LCPatch-game-restart").start()
+        }) {
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) openLimbus()
+            else mainTasks.error("請回到 LCPatch 前景重新啟動遊戲")
+        }
     }
 
     private fun requestRoot(): Boolean {

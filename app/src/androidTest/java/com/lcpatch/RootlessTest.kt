@@ -18,6 +18,35 @@ import java.util.zip.ZipOutputStream
 class RootlessTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun duplicateLaunchAndDeniedIntentReleaseBusyState() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val model = MainTaskViewModel(context.applicationContext as android.app.Application)
+        val ready = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        lateinit var launch: kotlinx.coroutines.Job
+        var attempts = 0
+        instrumentation.runOnMainSync {
+            launch = requireNotNull(model.launchGame({ ready.await() }) {
+                attempts++
+                throw SecurityException("denied")
+            })
+            assertTrue(model.applying.value)
+            assertNull(model.launchGame({ true }) { attempts++ })
+        }
+        ready.complete(true)
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5000) { launch.join() } }
+        assertEquals(1, attempts)
+        assertFalse(model.applying.value)
+        assertNull(model.applyProgress.value)
+        assertEquals(UiNoticeKind.Error, model.notice.value?.kind)
+        assertTrue(LogRepository(context).read().any { it.message.contains("SecurityException") })
+        instrumentation.runOnMainSync {
+            launch = requireNotNull(model.launchGame({ true }) { attempts++ })
+        }
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5000) { launch.join() } }
+        assertEquals(2, attempts)
+        assertFalse(model.applying.value)
+    }
+
     @Test fun switchingRemembersLanguagesWithoutAnInstalledRootPack() {
         val prefs = context.getSharedPreferences("translations", Context.MODE_PRIVATE)
         val keys = listOf("root_mode", "active_name", "override_language", "root_language", "stellar_language",
