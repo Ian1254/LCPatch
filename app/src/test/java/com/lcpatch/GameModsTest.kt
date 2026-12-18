@@ -27,7 +27,8 @@ class GameModsTest {
         return result.toByteArray()
     }
 
-    private fun bank(n: Int) = "RIFF....FEV ".toByteArray() + n.toByte()
+    private fun bank(n: Int) = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray()).putInt(20).put("FEV FMT ".toByteArray()).putInt(8).putLong(n.toLong()).array()
 
     @Test fun rootTabAndFloatingSelectorUseAllFourPositions() {
         assertEquals(listOf(OVERVIEW, GAME_MODS, LOGS, SETTINGS), ROOT_TOP_LEVEL_PAGES)
@@ -172,6 +173,19 @@ class GameModsTest {
         assertEquals(4, tex.format)
         assertEquals(64, tex.pixelSize)
         assertArrayEquals(byteArrayOf(-1,0,0,-1), raw.readBytes().copyOfRange(640,644))
+    }
+
+    @Test fun truncatedBankAndDamagedZipLeaveExistingModsIntact() {
+        val store = GameModStore(temp.newFolder())
+        val existing = store.importPc("good.bank", bank(1).inputStream())
+        val badCrc = zip("bad.bank" to bank(2))
+        val directory = ByteBuffer.wrap(badCrc).order(ByteOrder.LITTLE_ENDIAN).getInt(badCrc.size - 6)
+        badCrc[directory + 16] = (badCrc[directory + 16].toInt() xor 1).toByte()
+        for ((name, bytes) in listOf("bad.bank" to bank(1).copyOf(23), "bad.zip" to badCrc)) {
+            assertTrue(runCatching { store.importPc(name, bytes.inputStream()) }.isFailure)
+            assertEquals(existing, store.list())
+            assertEquals(2, store.root.listFiles()!!.size)
+        }
     }
 
     @Test fun invalidArchivesDoNotChangeLibrary() {

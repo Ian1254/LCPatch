@@ -12,11 +12,17 @@ import android.os.IBinder
 import androidx.annotation.Keep
 import kotlinx.coroutines.*
 
+internal interface PresenceRpc {
+    fun publish(id: Long): Boolean
+    fun poll(): Int
+    fun clear()
+}
+
 @Keep
-internal object DiscordBridge {
-    external fun publish(id: Long): Boolean
-    external fun poll(): Int
-    external fun clear()
+internal object DiscordBridge : PresenceRpc {
+    external override fun publish(id: Long): Boolean
+    external override fun poll(): Int
+    external override fun clear()
 }
 
 internal object LimbusPresence {
@@ -28,7 +34,12 @@ internal object LimbusPresence {
     }.getOrDefault(false)
 
     fun stop(context: Context) {
-        if (supported) context.stopService(Intent(context, LimbusPresenceService::class.java))
+        if (supported) runCatching { context.stopService(Intent(context, LimbusPresenceService::class.java)) }
+            .onFailure { warn(context, "discord.stop", it) }
+    }
+
+    fun warn(context: Context, event: String, error: Throwable) {
+        runCatching { LogRepository.append(context, "WARN", event, error.javaClass.simpleName) }
     }
 
     // Called only for an explicit game launch. A missing RPC client must never block the game.
@@ -41,33 +52,48 @@ internal object LimbusPresence {
                 .getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
             System.loadLibrary("lcpatch_presence")
             activity.startForegroundService(Intent(activity, LimbusPresenceService::class.java))
-        }.onFailure { LogRepository.append(activity, "WARN", "discord.init", it.javaClass.simpleName) }
+        }.onFailure { warn(activity, "discord.init", it) }
     }
 }
 
 internal suspend fun watchLimbus(
+    rpc: PresenceRpc,
+    applicationId: Long,
     readPid: suspend () -> Int,
-    wait: suspend (Long) -> Unit = { delay(it) },
-    onStart: suspend () -> Unit
+    wait: suspend (Long) -> Unit = { delay(it) }
 ) {
     var pid = 0
-    repeat(15) {
-        if (pid == 0) {
-            wait(1000)
-            pid = readPid()
-        }
+    for (attempt in 1..15) {
+        wait(1000)
+        pid = readPid()
+        if (pid > 0) break
     }
     if (pid <= 0) return
-    onStart()
-    do {
-        wait(15000)
-    } while (readPid() == pid)
+    check(rpc.publish(applicationId)) { "Discord 無法啟動" }
+    try {
+        var accepted = false
+        var elapsed = 0L
+        while (true) {
+            val interval = if (accepted) 1000L else 100L
+            wait(interval)
+            elapsed += interval
+            val status = rpc.poll()
+            check(status >= 0) { "Discord 未接受遊戲狀態" }
+            if (status > 0) accepted = true
+            check(accepted || elapsed < 15000L) { "Discord 回應逾時" }
+            if (elapsed >= 15000L) {
+                if (readPid() != pid) return
+                elapsed = 0L
+            }
+        }
+    } finally {
+        rpc.clear()
+    }
 }
 
 class LimbusPresenceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: Job? = null
-    private var published = false
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -89,20 +115,23 @@ class LimbusPresenceService : Service() {
             .addAction(Notification.Action.Builder(null, "停止分享", stop).build())
             .build()
         startForeground(12404, notification)
-        session?.cancel()
-        clear()
+        val previous = session
+        previous?.cancel()
         session = scope.launch {
             try {
+                previous?.join()
                 if (TranslationRepository(this@LimbusPresenceService).rootMode()) {
                     watchRoot()
                 } else {
                     NativeStorageClient.use(this@LimbusPresenceService, presence = true) { service ->
-                        watchLimbus({ service.limbusPid() }) { publish() }
+                        track { service.limbusPid() }
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                LogRepository.append(this@LimbusPresenceService, "WARN", "discord.session", e.javaClass.simpleName)
+            catch (e: LinkageError) {
+                LimbusPresence.warn(this@LimbusPresenceService, "discord.native", e)
+            } catch (e: Exception) {
+                LimbusPresence.warn(this@LimbusPresenceService, "discord.session", e)
             } finally { stopSelf(startId) }
         }
         return START_NOT_STICKY
@@ -114,38 +143,25 @@ class LimbusPresenceService : Service() {
         val process = ProcessBuilder("su", "-c", command).start()
         try {
             val output = process.inputStream.bufferedReader()
-            watchLimbus({
+            track {
                 process.outputStream.write(10)
                 process.outputStream.flush()
                 withTimeout(10000) {
                     while (!output.ready() && process.isAlive) delay(100)
                     output.readLine()?.trim()?.toIntOrNull() ?: 0
                 }
-            }) { publish() }
+            }
         } finally { process.destroy() }
     }
 
-    private suspend fun publish() = withContext(Dispatchers.Main.immediate) {
-        check(DiscordBridge.publish(BuildConfig.DISCORD_APPLICATION_ID))
-        published = true
-        var status = 0
-        withTimeout(15000) {
-            while (status == 0) {
-                delay(100)
-                status = DiscordBridge.poll()
-            }
-        }
-        check(status > 0) { "Discord 未接受遊戲狀態" }
-    }
-
-    private fun clear() {
-        if (published) DiscordBridge.clear()
-        published = false
+    private suspend fun track(readPid: suspend () -> Int) = withContext(Dispatchers.Main.immediate) {
+        watchLimbus(DiscordBridge, BuildConfig.DISCORD_APPLICATION_ID, {
+            withContext(Dispatchers.IO) { readPid() }
+        })
     }
 
     override fun onDestroy() {
         scope.cancel()
-        clear()
         super.onDestroy()
     }
 }

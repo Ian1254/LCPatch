@@ -7,6 +7,9 @@ import java.io.*
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
+import java.util.zip.CheckedInputStream
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 internal enum class ModAction { Toggle, Up, Down, Delete }
@@ -43,8 +46,11 @@ private class PcModReader(val dir: File) {
 
     fun bank(name: String, input: File) {
         require(bankName.matches(name) && !name.startsWith('.')) { "不支援此音效檔名" }
-        val header = RandomAccessFile(input, "r").use { f -> ByteArray(12).also { f.readFully(it) } }
-        require(header.decodeToString(0, 4) == "RIFF" && header.decodeToString(8, 12) == "FEV ") { "音效檔不是 FMOD Bank" }
+        RandomAccessFile(input, "r").use { f ->
+            require(f.length() >= 20 && f.readInt() == 0x52494646 &&
+                Integer.reverseBytes(f.readInt()).toLong() == f.length() - 8 &&
+                f.readInt() == 0x46455620) { "FMOD Bank 格式錯誤或檔案不完整" }
+        }
         val out = File(dir, name)
         require(!out.exists() && input.renameTo(out)) { "音效檔重複或無法儲存" }
         formats += "FMOD"
@@ -55,8 +61,7 @@ private class PcModReader(val dir: File) {
         if (ModTexture.parse(bytes) == null) { skipped++; return }
         val target = File(dir, "$group.$id.tex")
         require(!target.exists()) { "模組包含重複貼圖" }
-        budget -= bytes.size
-        require(budget >= 0 && files < 2048) { "模組內容過大" }
+        require(files < 2048) { "模組內容過大" }
         target.writeBytes(bytes)
         files++
     }
@@ -64,6 +69,16 @@ private class PcModReader(val dir: File) {
     fun archive(source: File, depth: Int = 0) {
         require(depth <= 2) { "壓縮檔層級過多" }
         ZipFile(source).use { zip ->
+            fun extract(item: ZipEntry, dest: File, xz: Boolean = false) {
+                require(item.size in 0..LIMIT) { "模組檔案過大" }
+                val crc = CRC32()
+                CheckedInputStream(zip.getInputStream(item), crc).use { stream ->
+                    if (xz) XZInputStream(stream, 80 * 1024).use { it.saveLimited(dest, minOf(budget, 32L shl 20)) }
+                    else stream.saveLimited(dest, minOf(budget, LIMIT))
+                }
+                require(crc.value == item.crc && (xz || item.size == dest.length())) { "壓縮檔內容損毀" }
+                budget -= dest.length()
+            }
             val items = zip.entries()
             while (items.hasMoreElements()) {
                 require(++entries <= 8192) { "模組檔案過多" }
@@ -74,29 +89,22 @@ private class PcModReader(val dir: File) {
                 val carra = carraKey.find(path)
                 val bundle = bundleKey.find(path)
                 val temp = File(dir, "part-$depth.tmp")
-                fun unpack() {
-                    zip.getInputStream(entry).use { it.saveLimited(temp, minOf(budget, LIMIT)) }
-                    budget -= temp.length()
-                }
                 when {
                     carra != null -> {
                         formats += if ('.' in name) "Carra2" else "Carra"
-                        zip.getInputStream(entry).use { stream ->
-                            XZInputStream(stream, 80 * 1024).use { it.saveLimited(temp, minOf(budget, 32L shl 20)) }
-                        }
-                        budget -= temp.length()
+                        extract(entry, temp, xz = true)
                         texture(carra.groupValues[1], carra.groupValues[2].toLong(), temp.readBytes())
                     }
                     name.endsWith(".carra", true) || name.endsWith(".carra2", true) -> {
-                        unpack()
+                        extract(entry, temp)
                         archive(temp, depth + 1)
                     }
                     name.endsWith(".bank") -> {
-                        unpack()
+                        extract(entry, temp)
                         bank(name, temp)
                     }
                     bundle != null && "Uninstallation/" !in path -> {
-                        unpack()
+                        extract(entry, temp)
                         val scratch = File(dir, "expanded.tmp")
                         val data = UnityModBundle.open(temp, scratch)
                         budget -= scratch.length()
@@ -105,7 +113,7 @@ private class PcModReader(val dir: File) {
                         val baseline = zip.getEntry(path.replace("Installation/", "Uninstallation/"))
                         if (baseline != null && baseline.name != entry.name) {
                             val base = File(dir, "base.tmp")
-                            zip.getInputStream(baseline).use { it.saveLimited(base, minOf(budget, LIMIT)) }
+                            extract(baseline, base)
                             val raw = File(dir, "original.tmp")
                             val original = UnityModBundle.open(base, raw)
                             budget -= raw.length()

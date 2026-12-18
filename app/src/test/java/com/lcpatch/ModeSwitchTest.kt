@@ -55,6 +55,22 @@ class ModeSwitchTest {
         assertTrue(pack.exists() && mod.exists())
     }
 
+    @Test fun invalidDestinationOrBrokenLinkAbortsBeforeStoppingGame() {
+        val plan = ModeSwitch(false, true, true)
+        val pack = write("Localize/cn/JP_UI.json")
+        val target = write("LCPatchMods.mode-paused")
+        val marker = File(temp.root, "stopped")
+        fun verify() {
+            assertNotEquals(0, run(plan, "touch '$marker'"))
+            assertFalse(marker.exists())
+            assertTrue(pack.exists())
+        }
+        verify()
+        assertTrue(target.delete())
+        java.nio.file.Files.createSymbolicLink(target.toPath(), marker.toPath())
+        verify()
+    }
+
     @Test fun nothingAppliedRequiresNoRoot() {
         assertFalse(ModeSwitch(false, false, false).movesFiles)
         assertFalse(ModeSwitch(true, false, false).movesFiles)

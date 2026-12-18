@@ -17,7 +17,9 @@ internal data class ModeSwitch(val root: Boolean, val translation: Boolean, val 
             appendLine("set -e")
             for ((from, to) in pairs) {
                 appendLine("if [ -e $from ] && [ -e $to ]; then echo '目標目錄已存在，已保留原檔'; exit 1; fi")
-                appendLine("if [ -e $from ] && [ ! -d $from ]; then exit 1; fi")
+                for (path in listOf(from, to)) {
+                    appendLine("if [ -L $path ] || { [ -e $path ] && [ ! -d $path ]; }; then echo '快取路徑異常，已保留原檔'; exit 1; fi")
+                }
             }
             appendLine(stop)
             appendLine("first=0")

@@ -21,7 +21,7 @@ class GameModAndroidTest {
         try {
             val library = GameModStore(File(dir, "library"))
             val name = "Test.assets.bank"
-            val audio = "RIFF....FEV ".toByteArray()
+            val audio = "RIFF\u0014\u0000\u0000\u0000FEV FMT \b\u0000\u0000\u000012345678".toByteArray()
             val mod = library.importPc(name, audio.inputStream()).single()
             assertFalse(mod.enabled)
             library.change(mod.id, ModAction.Toggle)
@@ -31,6 +31,33 @@ class GameModAndroidTest {
             assertArrayEquals(audio, File(overlay, MOD_AUDIO + name).readBytes())
             library.change(mod.id, ModAction.Delete)
             assertTrue(library.list().isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun modeSwitchPreservesBothOverlaysOnAndroid() {
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "mode switch").toFile()
+        try {
+            val pack = File(dir, "Localize/cn/JP_UI.json")
+            val sound = File(dir, "LCPatchMods/test.bank")
+            listOf(pack, sound).forEach { it.parentFile!!.mkdirs(); it.writeText(it.name) }
+            fun switch(root: Boolean): Int {
+                val script = ModeSwitch(root, true, true).command(dir.absolutePath, "true")
+                val child = ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start()
+                child.inputStream.bufferedReader().use { it.readText() }
+                return child.waitFor()
+            }
+            repeat(3) {
+                assertEquals(0, switch(false))
+                assertFalse(pack.exists() || sound.exists())
+                assertEquals(0, switch(true))
+                assertEquals(pack.name, pack.readText())
+                assertEquals(sound.name, sound.readText())
+            }
+            val collision = File(dir, "LCPatchMods.mode-paused")
+            collision.writeText("keep")
+            assertNotEquals(0, switch(false))
+            assertEquals("keep", collision.readText())
+            assertTrue(pack.exists() && sound.exists())
         } finally { dir.deleteRecursively() }
     }
 
