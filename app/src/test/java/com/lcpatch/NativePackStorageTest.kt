@@ -98,6 +98,40 @@ class NativePackStorageTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun directOperationsRecoverWithoutListingFirst() {
+        val root = Files.createTempDirectory("native-direct").toFile()
+        try {
+            val packs = File(root, "packs")
+            val store = LocalPackStorage(packs)
+            val saved = File(packs, "pack").apply { mkdirs() }
+            val old = File(packs, ".pack.old")
+            ensurePackIdentity(saved, version = "123")
+            assertTrue(saved.renameTo(old))
+            assertEquals("123", store.read(saved.path).version)
+            assertTrue(saved.renameTo(old))
+            val staged = File(root, "staged")
+            store.stage(saved.path, staged)
+            assertEquals("123", readLocalPackVersion(staged))
+            assertTrue(saved.renameTo(old))
+            assertThrows(Exception::class.java) { store.replace(File(root, "missing"), "pack") }
+            assertEquals("123", readLocalPackVersion(saved))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun deletingWithABackupCannotResurrectThePack() {
+        val packs = Files.createTempDirectory("native-delete").toFile()
+        try {
+            val store = LocalPackStorage(packs)
+            val saved = File(packs, "pack")
+            for (live in listOf(true, false)) {
+                if (live) assertTrue(saved.mkdir())
+                assertTrue(File(packs, ".pack.old").mkdir())
+                store.delete(saved.path)
+                assertTrue(LocalPackStorage(packs).list().isEmpty())
+            }
+        } finally { packs.deleteRecursively() }
+    }
+
     @Test fun exportedZipPreservesJapaneseGlyphsAndGameNativeLayout() {
         val root = Files.createTempDirectory("native-export").toFile()
         try {
