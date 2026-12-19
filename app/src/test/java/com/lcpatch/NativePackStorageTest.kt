@@ -60,6 +60,44 @@ class NativePackStorageTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun interruptedReplacementRestoresTheLastPublishedPackOnReopen() {
+        val root = Files.createTempDirectory("native-interrupted").toFile()
+        try {
+            val packs = File(root, "packs")
+            val source = File(root, "source")
+            val path = "Localize/jp/JP_Test.json"
+            val json = File(source, path).apply { requireNotNull(parentFile).mkdirs(); writeText("{\"v\":1}") }
+            val saved = LocalPackStorage(packs).replace(source, "pack")
+
+            // Simulate process death between target -> old and next -> target.
+            json.writeText("{\"v\":2}")
+            source.copyRecursively(File(packs, ".pack.next"))
+            assertTrue(saved.renameTo(File(packs, ".pack.old")))
+
+            val reopened = LocalPackStorage(packs)
+            assertEquals(listOf(saved.absolutePath), reopened.downloaded().map { it.path })
+            val staged = File(root, "staged")
+            reopened.stage(saved.absolutePath, staged)
+            assertEquals("{\"v\":1}", File(staged, path).readText())
+            reopened.replace(source, "pack")
+            assertEquals("{\"v\":2}", File(saved, path).readText())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun reopeningNeverReplacesALivePackOrPublishesStagingAlone() {
+        val root = Files.createTempDirectory("native-uncommitted").toFile()
+        try {
+            val packs = File(root, "packs")
+            val source = File(root, "source").apply { mkdirs() }
+            File(source, "JP_Test.json").writeText("live")
+            val saved = LocalPackStorage(packs).replace(source, "pack")
+            File(packs, ".pack.old").mkdirs()
+            File(packs, ".other.next").mkdirs()
+            assertEquals(listOf(saved), LocalPackStorage(packs).list())
+            assertEquals("live", File(saved, "JP_Test.json").readText())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun exportedZipPreservesJapaneseGlyphsAndGameNativeLayout() {
         val root = Files.createTempDirectory("native-export").toFile()
         try {
