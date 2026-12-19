@@ -6,6 +6,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -32,11 +33,21 @@ internal object NativeStorageClient {
         }
     }.getOrDefault("未啟動")
 
-    suspend fun <T> use(context: Context, block: (INativeStorageService) -> T): T {
+    // A notification may start a fresh app process before the compatibility binder arrives.
+    suspend fun awaitAuthorization(context: Context): Boolean {
+        if (!managerInstalled(context)) return false
+        repeat(20) {
+            if (Shizuku.pingBinder()) return status(context) == "已授權"
+            delay(100)
+        }
+        return status(context) == "已授權"
+    }
+
+    suspend fun <T> use(context: Context, presence: Boolean = false, block: suspend (INativeStorageService) -> T): T {
         check(status(context) == "已授權") { "請先啟動 Stellar、開啟 Shizuku 相容層，並授予 LCPatch 權限" }
         val args = Shizuku.UserServiceArgs(ComponentName(context, NativeStorageService::class.java))
-            .daemon(false).processNameSuffix("native-storage").debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE).tag("lcpatch-native-storage")
+            .daemon(false).processNameSuffix(if (presence) "limbus-presence" else "native-storage").debuggable(BuildConfig.DEBUG)
+            .version(BuildConfig.VERSION_CODE).tag(if (presence) "lcpatch-presence" else "lcpatch-native-storage-v2")
         var connection: ServiceConnection? = null
         try {
             val service = withTimeout(15_000L) {
@@ -50,6 +61,8 @@ internal object NativeStorageClient {
                         override fun onServiceDisconnected(name: ComponentName?) {
                             if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Stellar 文件服務已中斷"))
                         }
+                        override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
+                        override fun onNullBinding(name: ComponentName?) = onServiceConnected(name, null)
                     }
                     connection = callback
                     Shizuku.bindUserService(args, callback)

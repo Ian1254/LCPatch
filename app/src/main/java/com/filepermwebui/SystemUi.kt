@@ -541,7 +541,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             val cell = (maxWidth-gap*(labels.size-1))/labels.size
             val stride = cell+gap
             val stridePx = with(density) { stride.toPx() }
-            val physics = remember { BottomBarPhysics(targetIndex.toFloat()) }
+            val physics = remember(labels.size) { BottomBarPhysics(targetIndex.toFloat(), labels.size) }
             var revision by remember { mutableIntStateOf(0) }
             var dragging by remember { mutableStateOf(false) }
             val latestTarget by rememberUpdatedState(targetIndex)
@@ -581,7 +581,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             val latestLeft by rememberUpdatedState(with(density) { left.toPx() })
             val latestRight by rememberUpdatedState(with(density) { (left+width).toPx() })
             var previousTime by remember { mutableStateOf(0L) }
-            Row(Modifier.fillMaxWidth().then(if (hyper) Modifier.pointerInput(stridePx) {
+            Row(Modifier.fillMaxWidth().then(if (hyper) Modifier.pointerInput(stridePx, physics) {
                 detectHorizontalDragGestures(onDragStart = { point ->
                     dragging = point.x in latestLeft..latestRight
                     if (dragging) { physics.beginDrag(); previousTime = android.os.SystemClock.uptimeMillis(); revision++ }
@@ -613,13 +613,18 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     }
 }
 
-internal enum class SystemGlyph { Home, Records, Settings, Language, Download, Folder, Shield, Appearance, Font, Sync, Info, Chevron, Check, Play, Back, Close }
+internal enum class SystemGlyph { Mods, Home, Records, Settings, Language, Download, Folder, Shield, Appearance, Font, Sync, Info, Chevron, Check, Play, Back, Close }
 
 private val systemGlyphs = SystemGlyph.entries.associateWith { glyph ->
     ImageVector.Builder(glyph.name, 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f,
             strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
             when (glyph) {
+                SystemGlyph.Mods -> {
+                    moveTo(12f, 2.5f); lineTo(21f, 7.5f); lineTo(12f, 12.5f); lineTo(3f, 7.5f); close()
+                    moveTo(3f, 12f); lineTo(12f, 17f); lineTo(21f, 12f)
+                    moveTo(3f, 16.5f); lineTo(12f, 21.5f); lineTo(21f, 16.5f)
+                }
                 SystemGlyph.Home -> { moveTo(3f,10.5f); lineTo(12f,3f); lineTo(21f,10.5f); moveTo(5.5f,9f); lineTo(5.5f,20f); lineTo(9.5f,20f); lineTo(9.5f,14f); lineTo(14.5f,14f); lineTo(14.5f,20f); lineTo(18.5f,20f); lineTo(18.5f,9f) }
                 SystemGlyph.Records -> { moveTo(7f,3.5f); lineTo(18f,3.5f); quadTo(20f,3.5f,20f,5.5f); lineTo(20f,19f); quadTo(20f,21f,18f,21f); lineTo(6f,21f); quadTo(4f,21f,4f,19f); lineTo(4f,6f); moveTo(8f,8f); lineTo(16f,8f); moveTo(8f,12f); lineTo(16f,12f); moveTo(8f,16f); lineTo(13f,16f) }
                 SystemGlyph.Settings -> { moveTo(12f,2.5f); lineTo(20.2f,7.25f); lineTo(20.2f,16.75f); lineTo(12f,21.5f); lineTo(3.8f,16.75f); lineTo(3.8f,7.25f); close(); moveTo(15.7f,12f); arcTo(3.7f,3.7f,0f,true,true,8.3f,12f); arcTo(3.7f,3.7f,0f,true,true,15.7f,12f) }
@@ -709,7 +714,7 @@ internal fun preferenceGlyph(title: String): SystemGlyph? = when {
     var details by remember { mutableStateOf(false) }
     SystemArrowPreference("運作方式說明",last=last,onClick={details=true})
     if(details) SystemModal("運作方式說明",{details=false}) {
-        Text("Root 模式透過模組載入；離開 Root 模式前請先停用模組漢化。無 Root 模式直接覆蓋語言文件，須安裝並授權 Stellar。",
+        Text("切換至無 Root 時會暫停 Root 漢化與遊戲模組，切回時還原。無 Root 模式需要 Stellar 授權。",
             Modifier.padding(horizontal=24.dp,vertical=8.dp),fontSize=14.sp,lineHeight=22.sp)
         SystemDialogDone({details=false})
     }
@@ -777,7 +782,7 @@ internal data class OverviewUiState(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun SystemTranslationPanel(state: OverviewUiState, onEnabled: (Boolean) -> Unit,
     onLaunch: () -> Unit, onDownload: () -> Unit, workProgress: ApplyProgress? = null, selectedPack: DownloadedTranslation? = null,
-    waitingForGame: Boolean = false, onChoosePack: (() -> Unit)? = null,
+    onChoosePack: (() -> Unit)? = null,
     hasPackUpdate: Boolean = false, packMenu: @Composable () -> Unit = {},
     downloadedUpdate: DownloadedTranslation? = null, onApplyUpdate: (DownloadedTranslation) -> Unit = {}) {
     val selected = state.name != "尚未選擇"
@@ -797,14 +802,13 @@ internal data class OverviewUiState(
                         if (onChoosePack != null) Icon(SystemGlyph.Chevron.vector(), null, Modifier.size(18.dp).rotate(90f),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
-                    if (selected || workProgress != null || waitingForGame) {
+                    if (selected || workProgress != null) {
                         Spacer(Modifier.width(12.dp))
                         val healthy=state.enabled && (!state.rootMode || state.ready && state.fontReady)
-                        val loading = workProgress != null || waitingForGame || (state.enabled && state.checkingRuntime)
+                        val loading = workProgress != null || (state.enabled && state.checkingRuntime)
                         SystemStatusLabel(
                             text = when {
                                 workProgress != null -> "正在套用"
-                                waitingForGame -> "等待套用"
                                 !state.enabled -> "已停用"
                                 state.checkingRuntime -> "正在檢查"
                                 healthy -> "已啟用"
@@ -827,7 +831,6 @@ internal data class OverviewUiState(
                 SystemSecondaryButton("套用已下載更新", { onApplyUpdate(downloadedUpdate) },
                     Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = !state.busy)
             }
-            if(waitingForGame) Text("遊戲進入標題畫面後，點擊通知套用漢化",fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(bottom=12.dp),color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             if(workProgress != null) SystemLanguageProgress(workProgress)
             SystemButton(if (state.gameInstalled) onLaunch else onDownload, Modifier.fillMaxWidth(), enabled = !state.busy) {
                 Text(if (state.gameInstalled) "啟動遊戲" else "取得漢化資源", fontSize = 16.sp, fontWeight = FontWeight.Medium)

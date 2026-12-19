@@ -22,11 +22,13 @@ class NativeStorageService : INativeStorageService.Stub() {
     @Synchronized override fun apply(
         archive: ParcelFileDescriptor,
         language: String,
+        launchGame: Boolean,
         callback: INativeProgressCallback
     ): String = try {
         require(language in setOf("jp", "kr"))
         ParcelFileDescriptor.AutoCloseInputStream(archive).use { input ->
-            installer().applyOverlay(input, language) { completed, total ->
+            val start = if (launchGame) ({ callback.onGameLaunchReady() }) else null
+            installer().applyOverlay(input, language, start) { completed, total ->
                 // Notification UI must not be able to interrupt a file transaction.
                 runCatching { callback.onProgress(completed, total) }
             }
@@ -35,6 +37,15 @@ class NativeStorageService : INativeStorageService.Stub() {
     } catch (error: Exception) {
         runCatching { archive.close() }
         error.message ?: "原生文件寫入失敗"
+    }
+
+    override fun limbusPid(): Int {
+        val p = ProcessBuilder("/system/bin/pidof", "com.ProjectMoon.LimbusCompany").start()
+        if (!p.waitFor(3, TimeUnit.SECONDS)) {
+            p.destroyForcibly()
+            return 0
+        }
+        return p.inputStream.bufferedReader().use { it.readLine()?.trim()?.toIntOrNull() ?: 0 }
     }
 
     override fun destroy() { kotlin.system.exitProcess(0) }
