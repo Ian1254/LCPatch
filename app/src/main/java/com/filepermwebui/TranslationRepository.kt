@@ -148,17 +148,13 @@ class TranslationRepository(private val context: Context) {
             encodeDirectoryToPua(directory, progress)
             File(directory, PUA_MARKER).writeText("1")
         } else {
-            require(!File(directory, PUA_MARKER).exists()) { "此漢化包包含 PUA 轉碼，請改用無 root 日文字形漢化包" }
-            require(translationJsonFiles(directory).none { file ->
-                decodePuaUnicodeEscapes(file.readText()).any { it.code in 0xE000..0xF8FF }
-            }) { "無 root 模式無法顯示 PUA 字元，請匯入已替換日文字形的漢化包" }
-            validateJsonDirectory(File(directory, "Localize"))
+            validateNativePack(directory)
         }
     }
 
     private fun savePack(prepared: File, name: String): String {
         val label = safeName(name)
-        if (!rootMode()) return localPacks.replace(prepared, label).absolutePath
+        if (!rootMode()) return localPacks.replace(prepared, label, consumeSource = true).absolutePath
         val path = "$PUBLIC_DOWNLOADS/$label"
         val command = atomicSwapCommand(prepared.absolutePath, path, "$PUBLIC_DOWNLOADS/.$label.next", "$PUBLIC_DOWNLOADS/.$label.old")
         require(runRoot(command)) { "無法儲存已解壓漢化" }
@@ -807,32 +803,6 @@ class TranslationRepository(private val context: Context) {
         }
     }
 
-    private fun unpackLocalize(zipFile: File, destination: File) {
-        var count = 0
-        var total = 0L
-        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val relativePath = localizeRelativePath(entry.name) ?: continue
-                val target = File(destination, relativePath).canonicalFile
-                require(target.path.startsWith(destination.canonicalPath + File.separator)) { "漢化包包含不安全路徑" }
-                if (entry.isDirectory) target.mkdirs() else {
-                    require(++count <= 30_000) { "漢化包檔案數過多" }
-                    target.parentFile?.mkdirs()
-                    target.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = zip.read(buffer); if (n < 0) break
-                            total += n; require(total <= 512L * 1024 * 1024) { "漢化包解壓後過大" }
-                            output.write(buffer, 0, n)
-                        }
-                    }
-                }
-            }
-        }
-        require(File(destination, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
-    }
-
     fun pcCoverageSummary(): String = prefs.getString("pc_coverage_summary", "重新套用漢化後，會比對 PC 翻譯並建立內建文字索引") ?: ""
 
     private suspend fun supplementPcTranslations(directory: File, script: String, progress: suspend (ApplyProgress) -> Unit) {
@@ -906,6 +876,33 @@ internal fun parseTranslationCatalog(text: String): List<TranslationEntry> {
     }.toList()
 }
 
+internal fun unpackLocalize(zipFile: File, destination: File) {
+    var count = 0
+    var total = 0L
+    val buffer = ByteArray(64 * 1024)
+    val prefix = destination.canonicalPath + File.separator
+    ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            val relativePath = localizeRelativePath(entry.name) ?: continue
+            val target = File(destination, relativePath).canonicalFile
+            require(target.path.startsWith(prefix)) { "漢化包包含不安全路徑" }
+            if (entry.isDirectory) target.mkdirs() else {
+                require(++count <= 30_000) { "漢化包檔案數過多" }
+                target.parentFile?.mkdirs()
+                target.outputStream().buffered().use { output ->
+                    while (true) {
+                        val n = zip.read(buffer); if (n < 0) break
+                        total += n; require(total <= 512L * 1024 * 1024) { "漢化包解壓後過大" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+    }
+    require(File(destination, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
+}
+
 internal fun localizeRelativePath(value: String): String? {
     val path = value.replace('\\', '/').trimStart('/')
     val marker = "/Localize/"
@@ -919,25 +916,26 @@ internal fun localizeRelativePath(value: String): String? {
     }
 }
 
+private val languageFilePrefix = Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE)
+
 internal fun correctedLanguageFileName(value: String, prefix: String): String {
     if (!value.endsWith(".json", ignoreCase = true)) return value
     val normalizedPrefix = "${prefix.uppercase()}_"
     if(value == "kr_settings-ui-donttranslate.json") return normalizedPrefix+value
-    return if (Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE).containsMatchIn(value)) {
-        value.replace(Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE), normalizedPrefix)
-    } else {
-        normalizedPrefix + value
-    }
+    if (value.startsWith(normalizedPrefix)) return value
+    return normalizedPrefix + value.substring(languageFilePrefix.find(value)?.value?.length ?: 0)
 }
 
+private val unicodeEscape = Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})")
+
 internal fun decodeCjkUnicodeEscapes(value: String): String =
-    Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})").replace(value) { match ->
+    if ("\\u" !in value) value else unicodeEscape.replace(value) { match ->
         val character = match.groupValues[1].toInt(16).toChar()
         if (character.code in 0x3400..0x9FFF || character.code in 0xF900..0xFAFF) character.toString() else match.value
     }
 
 internal fun decodePuaUnicodeEscapes(value: String): String =
-    Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})").replace(value) { match ->
+    if ("\\u" !in value) value else unicodeEscape.replace(value) { match ->
         val character = match.groupValues[1].toInt(16).toChar()
         if (character.code in 0xE000..0xF8FF) character.toString() else match.value
     }

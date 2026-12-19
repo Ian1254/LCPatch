@@ -109,7 +109,7 @@ internal class LocalPackStorage(private val root: File) {
         })
     }
 
-    fun replace(source: File, name: String): File = locked {
+    fun replace(source: File, name: String, consumeSource: Boolean = false): File = locked {
         require(validName(name))
         require(root.mkdirs() || root.isDirectory)
         val target = recover(File(root, name))
@@ -119,7 +119,10 @@ internal class LocalPackStorage(private val root: File) {
         val old = File(root, ".$name.old")
         requirePack(source)
         removeTree(next)
-        check(source.copyRecursively(next)) { "無法儲存漢化" }
+        // Downloads and imports use disposable staging directories on the same volume.
+        if (!consumeSource || !source.renameTo(next)) {
+            check(source.copyRecursively(next)) { "無法儲存漢化" }
+        }
         removeTree(old)
         if (hasLive) Files.move(target.toPath(), old.toPath())
         try {
