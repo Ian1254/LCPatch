@@ -12,7 +12,7 @@ Limbus Company 的 Android 漢化管理器，支援 Android 9 以上的 ARM64 �
 4. 在「設定 → 漢化 → 覆蓋語言文件」選擇與遊戲相同的語言。
 5. 下載[無 Root 漢化包](https://github.com/pzwboy/LocalizeLimbusCompanyForAndroid)，或匯入含 `Localize/jp` 或 `Localize/kr` 的 ZIP。
 
-遊戲啟動時可能重新下載語言檔。需要重新套用時，從 LCPatch 的「概觀」啟動遊戲，等標題畫面出現後點擊套用通知。
+遊戲啟動時可能重新下載語言檔。請先完成大型遊戲更新，再從 LCPatch 的「概觀」啟動遊戲，點標題畫面開始。若遊戲要求重新下載語言檔，確認下載，等到解壓時點進度通知或用最近使用的應用程式切回 LCPatch。等套用完成，再切回原本的遊戲，不要關掉重開。只停在標題畫面不會觸發語言檔更新。
 
 ## Root ＋ LSPosed
 

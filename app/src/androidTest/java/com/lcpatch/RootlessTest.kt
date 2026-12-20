@@ -125,7 +125,8 @@ class RootlessTest {
     }
 
     @Test fun automaticApplyWaitsForResourceReplacement() {
-        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "refresh").toFile()
+        val resources = Files.createTempDirectory(context.cacheDir.toPath(), "refresh").toFile()
+        val dir = File(resources, "Localize")
         try {
             val original = File(dir, "jp/JP_Example.json").apply { parentFile.mkdirs(); writeText("old") }
             val archive = ByteArrayOutputStream().also { out ->
@@ -140,13 +141,16 @@ class RootlessTest {
             NativeFileInstaller(dir).applyOverlay(archive.inputStream(), "jp", launch = {
                 launched = SystemClock.elapsedRealtime()
                 assertEquals("old", original.readText())
+                // The game discards unrecognized entries while unpacking language resources.
+                dir.listFiles()!!.filter { it.name != "jp" }.forEach { it.deleteRecursively() }
                 original.writeText("updated")
                 true
             })
             val finish = SystemClock.elapsedRealtime()
             android.util.Log.i("TestRunner", "Prepared in ${launched-start} ms, refresh and apply in ${finish-launched} ms")
             assertEquals("translated", original.readText())
-        } finally { dir.deleteRecursively() }
+            assertEquals(listOf("Localize"), resources.list()!!.toList())
+        } finally { resources.deleteRecursively() }
     }
 
     @Test fun repeatOverlayPreservesIdenticalFilesAndRepairsChangedContent() {

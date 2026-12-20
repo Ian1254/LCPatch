@@ -13,7 +13,9 @@ import java.util.zip.ZipInputStream
  * the game's live language directory. No original-file backup or restoration is performed.
  */
 internal class NativeFileInstaller(private val localize: File) {
-    private val stage = File(localize, ".lcpatch-native-stage")
+    // 1.121.1 removes unknown files under Localize when it refreshes language data.
+    // Keep the staged files on the same volume, but outside the tree being refreshed.
+    private val stage = File(localize.absoluteFile.parentFile, ".${localize.name}.lcpatch-native-stage")
 
     private fun languageDirectory(language: String): File {
         require(language in setOf("jp", "kr")) { "只支援 jp／kr 原生語言目錄" }
@@ -64,6 +66,9 @@ internal class NativeFileInstaller(private val localize: File) {
         val target = languageDirectory(language)
         require(target.isDirectory && target.listFiles()?.isNotEmpty() == true) {
             "請先在遊戲下載 ${language.uppercase()} 語言資源"
+        }
+        check(!Files.isSymbolicLink(stage.toPath()) && (!stage.exists() || stage.isDirectory)) {
+            "漢化暫存目錄路徑異常"
         }
         check(stage.deleteRecursively()) { "無法清理暫存檔案" }
         check(stage.mkdirs()) { "無法準備漢化暫存目錄" }

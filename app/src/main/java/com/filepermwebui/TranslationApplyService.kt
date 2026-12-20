@@ -136,7 +136,7 @@ class TranslationApplyService : Service() {
                     reportProgress(done, count)
                 }, progress = { value -> BackgroundApplyState.progress(value) },
                     onLaunchReady = {
-                        runCatching { manager.notify(PROGRESS_ID, baseNotification("漢化已準備好", "等待遊戲更新語言檔").setOngoing(true).build()) }
+                        runCatching { manager.notify(PROGRESS_ID, baseNotification("漢化已準備好", "遊戲解壓語言檔時，點此回 LCPatch，套用完成再切回遊戲").setOngoing(true).build()) }
                         BackgroundApplyState.requestLaunch()
                     })
                 resultDetail = "已處理 $completed / $total 個 JSON"

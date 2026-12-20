@@ -22,7 +22,7 @@ class NativeFileInstallerTest {
             NativeFileInstaller(root).applyOverlay(archive(same.name to text, changed.name to next), "jp")
             assertEquals(timestamp, same.lastModified())
             assertEquals(next, changed.readText())
-            assertFalse(File(root, ".lcpatch-native-stage").exists())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
         } finally { root.deleteRecursively() }
     }
 
@@ -101,7 +101,7 @@ class NativeFileInstallerTest {
             }
             assertEquals("translated",file.readText())
             assertEquals("game-updated",marker.readText())
-            assertFalse(File(root,".lcpatch-native-stage").exists())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
         } finally {root.deleteRecursively()}
     }
 }
