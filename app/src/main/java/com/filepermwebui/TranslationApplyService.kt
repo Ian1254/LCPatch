@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +72,7 @@ class TranslationApplyService : Service() {
 
     private fun openAppIntent(): PendingIntent =
         PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -132,14 +133,22 @@ class TranslationApplyService : Service() {
                 }
                 val entry = repository.nativePack(packPath)
                 val launch = intent.getBooleanExtra(EXTRA_LAUNCH, false)
+                val automatic = launch && automaticHandoff(repository.targetLanguage().id, Build.VERSION.SDK_INT)
+                val returned = AtomicBoolean(false)
                 repository.apply(entry, launchGame = launch, nativeProgress = { done, count ->
                     reportProgress(done, count)
                 }, progress = { value -> BackgroundApplyState.progress(value) },
+                    onReturnConfirmed = { returned.set(true) },
                     onLaunchReady = {
-                        runCatching { manager.notify(PROGRESS_ID, baseNotification("漢化已準備好", "遊戲解壓語言檔時，點此回 LCPatch，套用完成再切回遊戲").setOngoing(true).build()) }
+                        val hint = if (automatic) "點標題並確認下載，解壓時會暫回 LCPatch，套用後自動返回遊戲"
+                            else "遊戲解壓語言檔時，點此回 LCPatch，套用完成再切回遊戲"
+                        runCatching { manager.notify(PROGRESS_ID, baseNotification("漢化已準備好", hint).setOngoing(true).build()) }
                         BackgroundApplyState.requestLaunch()
                     })
-                resultDetail = "已處理 $completed / $total 個 JSON"
+                if (automatic && !returned.get()) {
+                    resultTitle = "漢化已套用，未確認返回遊戲"
+                    resultDetail = "已完成漢化，若未自動返回，請從最近使用的應用程式切回原遊戲"
+                } else resultDetail = "已處理 $completed / $total 個 JSON"
                 runCatching { LogRepository.append(this@TranslationApplyService, "INFO",
                     "translation.background_applied", resultDetail) }
             } catch (error: CancellationException) {

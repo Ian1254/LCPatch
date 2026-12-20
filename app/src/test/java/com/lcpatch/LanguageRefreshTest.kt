@@ -8,6 +8,71 @@ import org.junit.rules.TemporaryFolder
 class LanguageRefreshTest {
     @get:Rule val folder = TemporaryFolder()
 
+    @Test fun fastProbeParksOnceBeforeTheFullScanButStillWaitsForLaterWrites() {
+        val ui = folder.newFile("JP_MainUIText.json").apply { writeText("old") }
+        val other = folder.newFile("JP_Story.json").apply { writeText("before") }
+        var ms = 0L
+        val parked = mutableListOf<Long>()
+        awaitLanguageRefresh(listOf(other, ui), { true }, { ms }, { duration ->
+            ms += duration
+            when (ms) {
+                100L -> ui.writeText("updated")
+                850L -> other.writeText("another batch")
+                1600L -> ui.writeText("final")
+            }
+        }, onReplacement = { parked.add(ms) })
+        assertEquals(listOf(100L), parked)
+        assertTrue(ms >= 3850L)
+    }
+
+    @Test fun cannotPublishWhenFileSeenOnlyByFastProbeDisappears() {
+        val ui = java.io.File(folder.root, "JP_MainUIText.json")
+        val other = folder.newFile("JP_Story.json").apply { writeText("before") }
+        var ms = 0L
+        assertThrows(IllegalStateException::class.java) {
+            awaitLanguageRefresh(listOf(ui, other), { ui.writeText("first batch"); true }, { ms }, { ms += it }, 4000L) {
+                assertTrue(ui.delete())
+                other.writeText("second batch")
+            }
+        }
+        assertEquals(4000L, ms)
+    }
+
+    @Test fun customPackFallbackDoesNotSwitchOnDeletionOrTimeout() {
+        val file = folder.newFile("JP_Custom.json").apply { writeText("before") }
+        var ms = 0L
+        val parked = mutableListOf<Long>()
+        awaitLanguageRefresh(listOf(file), { true }, { ms }, { duration ->
+            ms += duration
+            if (ms == 1200L) assertTrue(file.delete())
+            if (ms == 2400L) file.writeText("after")
+        }, onReplacement = { parked.add(ms) })
+        assertEquals(listOf(2400L), parked)
+        assertThrows(IllegalStateException::class.java) {
+            awaitLanguageRefresh(listOf(file), { true }, { ms }, { ms += it }, 1500L) { parked.add(ms) }
+        }
+        assertEquals(1, parked.size)
+    }
+
+    @Test fun fallbackParksAtFirstReplacementBeforeReadingRemainingDestinations() {
+        val first = folder.newFile("JP_First.json").apply { writeText("old") }
+        val later = folder.newFile("JP_Later.json").apply { writeText("before") }
+        var ms = 0L
+        val parked = mutableListOf<Long>()
+        awaitLanguageRefresh(listOf(first, later), {
+            first.writeText("download")
+            // A premature read of the second destination would fail the scan.
+            assertTrue(later.delete() && later.mkdir())
+            true
+        }, { ms }, { ms += it }, onReplacement = {
+            parked.add(ms)
+            assertTrue(later.delete())
+            later.writeText("finished")
+        })
+        assertEquals(listOf(1200L), parked)
+        assertTrue(ms >= 3450L)
+    }
+
     @Test fun waitsForBothBatchesAndForDeletedFileToReturn() {
         val first = folder.newFile("JP_First.json").apply { writeText("old") }
         val second = folder.newFile("JP_Second.json").apply { writeText("old") }

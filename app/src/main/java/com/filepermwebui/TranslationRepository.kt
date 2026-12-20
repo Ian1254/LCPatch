@@ -474,6 +474,7 @@ class TranslationRepository(private val context: Context) {
         nativeProgress: ((Int, Int) -> Unit)? = null,
         launchGame: Boolean = false,
         onLaunchReady: () -> Boolean = { false },
+        onReturnConfirmed: () -> Unit = {},
         progress: suspend (ApplyProgress) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         progress(ApplyProgress("正在讀取已下載漢化",0,0))
@@ -492,6 +493,11 @@ class TranslationRepository(private val context: Context) {
                         ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                             val callback = object : INativeProgressCallback.Stub() {
                                 override fun onGameLaunchReady(): Boolean = launchGame && onLaunchReady()
+                                override fun canSwitchTasks(): Boolean = launchGame && language.id == "jp" &&
+                                    !rootMode() && targetLanguage() == language &&
+                                    context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true &&
+                                    context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
+                                override fun onGameReturned() = onReturnConfirmed()
                                 override fun onProgress(completed: Int, total: Int) {
                                     nativeProgress?.invoke(completed, total)
                                 }

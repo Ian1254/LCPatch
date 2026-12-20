@@ -9,6 +9,30 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class NativeFileInstallerTest {
+    @Test fun failedHandoffLeavesGameUpdateUntouchedAndRemovesStaging() {
+        val root = Files.createTempDirectory("overlay-task").toFile()
+        try {
+            val file = File(root, "jp/JP_MainUIText.json").apply { parentFile.mkdirs(); writeText("old") }
+            val patch = LiveTask(12, "abc", 411)
+            val game = LiveTask(57, "def", 422)
+            var front = patch
+            val handoff = GameTaskHandoff({ TaskSnapshot(patch, game, front, if (front == patch) game else patch) },
+                { true }, { error("denied") })
+            val failure = assertThrows(IllegalStateException::class.java) {
+                NativeFileInstaller(root).applyOverlay(archive(file.name to "translated"), "jp", launch = {
+                    handoff.launch {
+                        front = game
+                        file.writeText("updated")
+                        true
+                    }
+                }, handoff = handoff)
+            }
+            assertEquals("denied", failure.message)
+            assertEquals("updated", file.readText())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun reapplySkipsIdenticalBytesButReplacesSameSizeChanges() {
         val root = Files.createTempDirectory("overlay-repeat").toFile()
         try {

@@ -47,7 +47,7 @@ internal object NativeStorageClient {
         check(status(context) == "已授權") { "請先啟動 Stellar、開啟 Shizuku 相容層，並授予 LCPatch 權限" }
         val args = Shizuku.UserServiceArgs(ComponentName(context, NativeStorageService::class.java))
             .daemon(false).processNameSuffix(if (presence) "limbus-presence" else "native-storage").debuggable(BuildConfig.DEBUG)
-            .version(BuildConfig.VERSION_CODE).tag(if (presence) "lcpatch-presence" else "lcpatch-native-storage-v2")
+            .version(BuildConfig.VERSION_CODE).tag(if (presence) "lcpatch-presence" else "lcpatch-native-storage-v3")
         var connection: ServiceConnection? = null
         try {
             val service = withTimeout(15_000L) {

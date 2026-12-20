@@ -62,6 +62,7 @@ internal class NativeFileInstaller(private val localize: File) {
     }
 
     fun applyOverlay(archive: InputStream, language: String, launch: (() -> Boolean)? = null,
+        handoff: GameTaskHandoff? = null,
         progress: (Int, Int) -> Unit = { _, _ -> }) {
         val target = languageDirectory(language)
         require(target.isDirectory && target.listFiles()?.isNotEmpty() == true) {
@@ -113,11 +114,13 @@ internal class NativeFileInstaller(private val localize: File) {
                 checkedFile(stage, relative) to destination
             }
             if (launch != null) {
-                awaitLanguageRefresh(files.map { it.second }, launch)
+                awaitLanguageRefresh(files.map { it.second }, launch,
+                    onReplacement = handoff?.let { it::parkGame })
                 check(stage.isDirectory && files.all { it.first.isFile }) { "遊戲更新已移除暫存檔，請重新套用" }
                 require(target.isDirectory && files.all { !it.second.exists() || it.second.isFile }) {
                     "遊戲更新後語言目錄已變更"
                 }
+                handoff?.checkParked()
             }
             progress(0, paths.size)
             files.forEachIndexed { index, (source, destination) ->

@@ -621,7 +621,7 @@ class MainActivity : ComponentActivity() {
             val request = backgroundApply.launchRequest ?: return@LaunchedEffect
             if (request.isDone) return@LaunchedEffect
             val launched = runCatching {
-                check(!rootMode && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                check(!rootMode && hasWindowFocus() && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                 openLimbus()
             }.isSuccess
             request.complete(launched)
@@ -1578,7 +1578,7 @@ class MainActivity : ComponentActivity() {
         onRequestRoot: () -> Unit,
         onDone: () -> Unit
     ) {
-        if (!rootMode) item { InfoCard("無 root 使用方式", "授權 Stellar 並下載漢化包後，點擊「啟動遊戲」即可套用漢化並開啟遊戲。") }
+        if (!rootMode) item { InfoCard("無 root 使用方式", "授權 Stellar 並下載漢化包後，點「啟動遊戲」，在遊戲標題畫面開始並確認下載。Android 11 以上選日本語時，請保持解鎖，解壓時會暫回 LCPatch，套用後自動返回原遊戲。其他情況請在解壓時切回 LCPatch，套用完成再切回遊戲。") }
         if (rootMode) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
         if (rootMode) item {
             Card(insideMargin = PaddingValues(18.dp)) {
