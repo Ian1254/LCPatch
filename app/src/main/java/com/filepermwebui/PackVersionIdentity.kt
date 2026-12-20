@@ -62,13 +62,23 @@ internal fun contentPackIdentity(records: List<Pair<String,String>>): String {
     return "sha256:"+digest.digest().joinToString("") {"%02x".format(it)}
 }
 
-internal fun directoryPackIdentity(directory: File): String = contentPackIdentity(
+internal fun directoryPackIdentity(directory: File): String {
+    val bytes = ByteArray(64 * 1024)
+    return contentPackIdentity(
     File(directory,"Localize").walkTopDown().filter {it.isFile && it.extension.equals("json",true) && !it.name.startsWith(".")}
         .map {file ->
             val digest=MessageDigest.getInstance("SHA-256")
-            file.inputStream().use {input -> val bytes=ByteArray(64*1024);while(true) {val n=input.read(bytes);if(n<0) break;digest.update(bytes,0,n)}}
+            file.inputStream().use {input -> while(true) {val n=input.read(bytes);if(n<0) break;digest.update(bytes,0,n)}}
             file.relativeTo(directory).invariantSeparatorsPath to digest.digest().joinToString("") {"%02x".format(it)}
         }.toList())
+}
+
+/** Match the downloaded Root pack's identity without modifying its metadata or bytes. */
+internal fun readRootPackSourceVersion(directory: File): String {
+    val metadata = File(directory, ".lcpatch-upstream.json").takeIf { it.isFile && it.length() < 8192 }?.readText()
+    val coverage = File(directory, "Localize/cn/.lcpatch-coverage.txt").takeIf { it.isFile && it.length() < 8192 }?.readText()
+    return installedPackVersion(metadata, coverage) ?: directoryPackIdentity(directory)
+}
 
 private fun manifestVersion(text: String): String? {
     if(text.length>8192) return null
@@ -85,7 +95,8 @@ internal fun archivePackVersion(archive: File): String? = ZipFile(archive).use {
 
 internal fun ensurePackIdentity(directory: File, url: String?=null, version: String?=null) : String {
     val file=File(directory,".lcpatch-upstream.json")
-    val metadata=runCatching {JSONObject(file.takeIf {it.isFile && it.length()<8192}?.readText() ?: "{}")}.getOrDefault(JSONObject())
+    val previous = file.takeIf { it.isFile && it.length() < 8192 }?.readText()
+    val metadata=runCatching {JSONObject(previous ?: "{}")}.getOrDefault(JSONObject())
     metadata.put("schema",1)
     url?.let {metadata.put("url",it)}
     val declared=validPackVersion(version) ?: installedPackVersion(metadata.toString(),null)?.takeUnless {it.startsWith("sha256:")}
@@ -94,7 +105,15 @@ internal fun ensurePackIdentity(directory: File, url: String?=null, version: Str
         }
     if(declared!=null) metadata.put("version",declared)
     if(declared==null) metadata.put("content_id",directoryPackIdentity(directory))
-    file.writeText(metadata.toString())
+    val updated = metadata.toString()
+    if (previous != updated) {
+        val next = File.createTempFile(".lcpatch-upstream-", ".tmp", directory)
+        try {
+            next.writeText(updated)
+            java.nio.file.Files.move(next.toPath(), file.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally { next.delete() }
+    }
     return declared ?: metadata.getString("content_id")
 }
 

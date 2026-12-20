@@ -186,7 +186,36 @@ bool buildLocalizeRedirect(const char *path, char *output, size_t outputSize) {
     return written > 0 && static_cast<size_t>(written) < outputSize && access(output, R_OK) == 0;
 }
 
+// PC mods supply media only. The cache key includes the game's content hash.
+bool modMediaPath(const char *path, char *output, size_t size) {
+    if (!path || !output) return false;
+    constexpr char prefix[] = "/storage/emulated/0/Android/data/com.ProjectMoon.LimbusCompany/files/";
+    constexpr char alias[] = "/sdcard/Android/data/com.ProjectMoon.LimbusCompany/files/";
+    const char *relative = nullptr;
+    if (std::strncmp(path, prefix, sizeof(prefix)-1) == 0) relative = path + sizeof(prefix)-1;
+    else if (std::strncmp(path, alias, sizeof(alias)-1) == 0) relative = path + sizeof(alias)-1;
+    else return false;
+
+    constexpr char bundles[] = "UnityCache/Shared/";
+    constexpr char sounds[] = "Assets/Sound/FMODBuilds/Mobile/";
+    if (std::strncmp(relative, bundles, sizeof(bundles)-1) == 0) {
+        const char *key = relative + sizeof(bundles)-1;
+        constexpr char hex[] = "0123456789abcdef";
+        if (std::strspn(key, hex) != 32 || key[32] != '/' ||
+            std::strspn(key + 33, hex) != 32 || std::strcmp(key + 65, "/__data") != 0) return false;
+    } else if (std::strncmp(relative, sounds, sizeof(sounds)-1) == 0) {
+        const char *name = relative + sizeof(sounds)-1;
+        const auto n = std::strlen(name);
+        if (n <= 5 || n > 165 || *name == '.' || std::strchr(name, '/') ||
+            std::strchr(name, '\\') || std::strcmp(name + n - 5, ".bank") != 0) return false;
+    } else return false;
+    const int n = std::snprintf(output, size,
+        "/storage/emulated/0/Android/data/com.ProjectMoon.LimbusCompany/cache/LCPatchMods/%s", relative);
+    return n > 0 && static_cast<size_t>(n) < size && access(output, R_OK) == 0;
+}
+
 const char *redirectReadPath(const char *path, char *buffer, size_t size) {
+    if (modMediaPath(path, buffer, size)) return buffer;
     if (!buildLocalizeRedirect(path, buffer, size)) return path;
     // Unknown builds must not inherit beta.3's low-level redirection: the
     // same path is opened by both the game verifier and the text loader.

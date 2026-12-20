@@ -19,7 +19,15 @@ internal object HttpClient {
         if (rangeStart != null && rangeStart > 0L) {
             setRequestProperty("Range", "bytes=$rangeStart-")
         }
-        val code = responseCode
-        require(code in 200..299) { "伺服器回應 $code" }
+        try {
+            val code = responseCode
+            // The downloader can restart a stale range request from byte zero.
+            require(code in 200..299 || (code == 416 && rangeStart != null && rangeStart > 0)) {
+                "伺服器回應 $code"
+            }
+        } catch (error: Exception) {
+            disconnect()
+            throw error
+        }
     }
 }

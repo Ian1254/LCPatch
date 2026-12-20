@@ -76,10 +76,59 @@ class TranslationRepository(private val context: Context) {
 
     private val localPacks = LocalPackStorage(File(context.filesDir, "translations/packs"))
 
+    init { synchronized(TranslationRepository::class.java) {
+        if (prefs.contains("patch_mode")) {
+            val root = prefs.getString("patch_mode", null) == "ROOT_LSPOSED"
+            prefs.edit().putBoolean("root_mode", root).remove("patch_mode").apply()
+        }
+        if (prefs.contains("native_active_name")) {
+            val language = prefs.getString("native_active_language", null) ?: targetLanguage().id
+            val edit = prefs.edit()
+            for (field in listOf("name", "version", "source_path")) {
+                val old = "native_active_$field"
+                edit.putString("native_active_${language}_$field", prefs.getString(old, null)).remove(old)
+            }
+            edit.remove("native_active_language").apply()
+        }
+    } }
+
+    private fun activeKey(field: String): String =
+        if (rootMode()) "active_$field" else "native_active_${targetLanguage().id}_$field"
+
     fun rootMode(): Boolean = prefs.getBoolean("root_mode", prefs.contains("active_name"))
-    fun setRootMode(enabled: Boolean) {
-        check(enabled == rootMode() || !rootMode() || !translationEnabled() || activeName() == "尚未選擇") { "請先停用目前漢化再切換模式" }
-        prefs.edit().putBoolean("root_mode", enabled).apply()
+    internal fun modeSwitch(root: Boolean): ModeSwitch {
+        val app = context.getSharedPreferences("app_state", Context.MODE_PRIVATE)
+        return if (root) ModeSwitch(true, prefs.getBoolean("paused_translation", false), prefs.getBoolean("paused_mods", false))
+        else ModeSwitch(false, translationEnabled() && activeName() != "尚未選擇", app.getBoolean("mods_active", false))
+    }
+
+    internal suspend fun switchMode(plan: ModeSwitch): String = withContext(Dispatchers.IO) {
+        check(rootMode() != plan.root && plan == modeSwitch(plan.root)) { "模式或已套用內容有變更，請重新選擇" }
+        val previousLanguage = targetLanguage().id
+        val saved = prefs.getString(if (plan.root) "root_language" else "stellar_language", previousLanguage)
+        val language = LANGUAGES.firstOrNull { it.id == saved && (plan.root || it.id != "en") } ?: LANGUAGES.first()
+        val missing = if (plan.movesFiles) {
+            val command = plan.command("/sdcard/Android/data/$GAME_PACKAGE/cache", "am force-stop $GAME_PACKAGE")
+            val result = RootShell.run(command, timeoutMs = 30000L)
+            check(result.success) { result.output.takeLast(150).ifBlank { "切換失敗，請檢查 Root 授權" } }
+            result.output.lines().filter { it.startsWith("missing-") }
+        } else emptyList()
+        val translationMissing = plan.translation && "missing-0" in missing
+        val modsMissing = plan.mods && (if (plan.translation) "missing-1" else "missing-0") in missing
+        val app = context.getSharedPreferences("app_state", Context.MODE_PRIVATE)
+        if (modsMissing) app.edit().putBoolean("mods_active", false).putString("mods_status", "請重新套用模組").apply()
+        val editor = prefs.edit()
+            .putString(if (plan.root) "stellar_language" else "root_language", previousLanguage)
+            .putString("override_language", language.id)
+            .putBoolean("paused_translation", !plan.root && plan.translation && !translationMissing)
+            .putBoolean("paused_mods", !plan.root && plan.mods && !modsMissing)
+            .putBoolean("root_mode", plan.root)
+        if (translationMissing) {
+            for (field in listOf("name", "source_path", "script", "version")) editor.remove("active_$field")
+        }
+        editor.apply()
+        val label = if (plan.root) "Root ＋ LSPosed" else "無 Root"
+        if (missing.isEmpty()) "已切換至$label" else "已切換至$label，遺失的快取需重新套用"
     }
 
     private fun executeRoot(command: String): RootCommandResult {
@@ -99,17 +148,13 @@ class TranslationRepository(private val context: Context) {
             encodeDirectoryToPua(directory, progress)
             File(directory, PUA_MARKER).writeText("1")
         } else {
-            require(!File(directory, PUA_MARKER).exists()) { "此漢化包包含 PUA 轉碼，請改用無 root 日文字形漢化包" }
-            require(translationJsonFiles(directory).none { file ->
-                decodePuaUnicodeEscapes(file.readText()).any { it.code in 0xE000..0xF8FF }
-            }) { "無 root 模式無法顯示 PUA 字元，請匯入已替換日文字形的漢化包" }
-            validateJsonDirectory(File(directory, "Localize"))
+            validateNativePack(directory)
         }
     }
 
     private fun savePack(prepared: File, name: String): String {
         val label = safeName(name)
-        if (!rootMode()) return localPacks.replace(prepared, label).absolutePath
+        if (!rootMode()) return localPacks.replace(prepared, label, consumeSource = true).absolutePath
         val path = "$PUBLIC_DOWNLOADS/$label"
         val command = atomicSwapCommand(prepared.absolutePath, path, "$PUBLIC_DOWNLOADS/.$label.next", "$PUBLIC_DOWNLOADS/.$label.old")
         require(runRoot(command)) { "無法儲存已解壓漢化" }
@@ -118,13 +163,14 @@ class TranslationRepository(private val context: Context) {
 
     private fun readPack(entry: DownloadedTranslation, target: File) {
         if (rootMode()) {
-            require(runRoot(rootPackStagingCommand(File(entry.path), target, staging, android.os.Process.myUid()))) {
-                "無法讀取漢化目錄"
+            val result = executeRoot(rootPackStagingCommand(File(entry.path), target, staging, android.os.Process.myUid()))
+            check(result.success) {
+                if (result.timedOut) "讀取漢化目錄逾時"
+                else "無法讀取漢化目錄：" + result.output.trim().takeLast(2000)
+                    .ifBlank { "Root 指令結束代碼 ${result.exitCode}" }
             }
         } else {
-            val source = localPacks.list().firstOrNull { it.canonicalPath == File(entry.path).canonicalPath }
-                ?: error("找不到 App 內的漢化目錄")
-            source.copyRecursively(target, overwrite = true)
+            localPacks.stage(entry.path, target)
         }
     }
 
@@ -195,9 +241,12 @@ class TranslationRepository(private val context: Context) {
             val matchedVersion=matchedSourceVersion(identity,reference,version)
             if(matchedVersion!=null) {
                 ensurePackIdentity(directory,entry.url,matchedVersion)
-                if (directory.absolutePath == prefs.getString("native_active_source_path", null) &&
-                    identity == prefs.getString("native_active_version", null)) {
-                    prefs.edit().putString("native_active_version", matchedVersion).apply()
+                for (language in listOf("jp", "kr")) {
+                    val prefix = "native_active_${language}_"
+                    if (directory.absolutePath == prefs.getString(prefix + "source_path", null) &&
+                        identity == prefs.getString(prefix + "version", null)) {
+                        prefs.edit().putString(prefix + "version", matchedVersion).apply()
+                    }
                 }
             }
             prefs.edit().putString("version_checked.$identity",entry.url+entry.sourceDigest.orEmpty()).apply()
@@ -297,15 +346,14 @@ class TranslationRepository(private val context: Context) {
     }
 
     private suspend fun applyPrepared(raw: File, displayName: String, progress: suspend (ApplyProgress) -> Unit,
-        expectedVersion: String? = null): String {
+        verifiedSourceVersion: String? = null, sourcePath: String? = activePackPath()): String {
         val pack = safeName(displayName)
         val unpacked = File(staging, pack)
         unpacked.deleteRecursively(); unpacked.mkdirs()
         require(File(raw, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
         val sourceMetadata=File(raw,".lcpatch-upstream.json").takeIf {it.isFile && it.length()<8192}?.readText()
             ?:File(raw,"Localize/cn/$VERSION_MARKER").takeIf {it.isFile && it.length()<8192}?.readText()
-        val installedVersion = installedPackVersion(sourceMetadata, null) ?: ensurePackIdentity(raw)
-        requireSourcePackVersion(expectedVersion, installedVersion)
+        val installedVersion = verifiedSourceVersion ?: installedPackVersion(sourceMetadata, null) ?: ensurePackIdentity(raw)
         progress(ApplyProgress("正在整理漢化文件", 0, 0))
         normalizeForLanguage(raw, unpacked, targetLanguage(), progress)
         val script = File(raw, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()?.takeIf { it in setOf("簡體", "繁體") }
@@ -353,12 +401,12 @@ class TranslationRepository(private val context: Context) {
         require(inspection.fontReady) { "遊戲快取驗證失敗：中文字型未寫入" }
         requireAppliedPackVersion(installedVersion, inspection.version)
         progress(ApplyProgress("套用完成", 1, 1))
-        prefs.edit().putString("active_name", displayName).putString("active_script", script).putString("active_version",installedVersion).putString("active_source_path",prefs.getString("applying_source_path",null)).apply()
+        prefs.edit().putString("active_name", displayName).putString("active_script", script).putString("active_version",installedVersion).putString("active_source_path",sourcePath).apply()
         LogRepository.append(context, "INFO", "translation.applied", "已套用 $displayName")
         return displayName
     }
 
-    fun activeVersion(): String? = prefs.getString(if(rootMode()) "active_version" else "native_active_version",null)
+    fun activeVersion(): String? = prefs.getString(activeKey("version"), null)
 
     private fun runtimeVersionEvidence(directory: String): Pair<String?,String?> {
         val metadata=RootShell.run("cat ${quote("$directory/$VERSION_MARKER")} 2>/dev/null || true",timeoutMs=15_000L,maxOutputChars=8192).output
@@ -366,9 +414,9 @@ class TranslationRepository(private val context: Context) {
         return metadata.takeIf {it.isNotBlank()} to coverage.takeIf {it.isNotBlank()}
     }
 
-    fun activePackPath(): String? = prefs.getString(if(rootMode()) "active_source_path" else "native_active_source_path",null)
+    fun activePackPath(): String? = prefs.getString(activeKey("source_path"), null)
 
-    fun activeName(): String = prefs.getString(if (rootMode()) "active_name" else "native_active_name", "尚未選擇") ?: "尚未選擇"
+    fun activeName(): String = prefs.getString(activeKey("name"), "尚未選擇") ?: "尚未選擇"
     fun activeScript(): String = if (!rootMode()) "日文字形" else prefs.getString("active_script", null)?.takeIf { it in setOf("簡體", "繁體") }
         ?: inferScript(activeName())
 
@@ -380,13 +428,13 @@ class TranslationRepository(private val context: Context) {
         LogRepository.append(context,"INFO","translation.download_deleted","已刪除下載的漢化包：${entry.name}；遊戲內漢化維持原狀")
     }
 
+    internal suspend fun nativePack(path: String): DownloadedTranslation = withContext(Dispatchers.IO) {
+        check(!rootMode()) { "請切換至無 Root 模式" }
+        localPacks.read(path)
+    }
+
     suspend fun downloaded(): List<DownloadedTranslation> = withContext(Dispatchers.IO) {
-        if (!rootMode()) return@withContext localPacks.list().map { file ->
-            val script = File(file, ".lcpatch-script").takeIf(File::isFile)?.readText()?.trim()
-                ?.takeIf { it in setOf("簡體", "繁體") } ?: "日文字形"
-            val version=readLocalPackVersion(file)
-            DownloadedTranslation(file.name, file.absolutePath, script, File(file, PUA_MARKER).isFile,version)
-        }
+        if (!rootMode()) return@withContext localPacks.downloaded()
         repairStorage()
         val result = executeRoot("find ${quote(PUBLIC_DOWNLOADS)} -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print")
         if (!result.success) return@withContext emptyList()
@@ -411,7 +459,7 @@ class TranslationRepository(private val context: Context) {
         installedPackVersion(metadata,null)?.let {return it}
         val coverage=executeRoot("cat ${quote("$directory/Localize/cn/.lcpatch-coverage.txt")} 2>/dev/null").output
         installedPackVersion(null,coverage)?.let {return it}
-        val result=RootShell.run("cd ${quote(directory)} && find Localize -type f -name '*.json' ! -name '.*' -exec sha256sum {} \\;",timeoutMs=120_000L,maxOutputChars=4*1024*1024)
+        val result=RootShell.run("cd ${quote(directory)} && find Localize -type f -iname '*.json' ! -name '.*' -exec sha256sum {} \\;",timeoutMs=120_000L,maxOutputChars=4*1024*1024)
         if(!result.success || result.truncated) return null
         val records=mutableListOf<Pair<String,String>>()
         for(line in result.output.lineSequence().filter {it.isNotBlank()}) {
@@ -424,49 +472,59 @@ class TranslationRepository(private val context: Context) {
     suspend fun apply(
         entry: DownloadedTranslation,
         nativeProgress: ((Int, Int) -> Unit)? = null,
+        launchGame: Boolean = false,
+        onLaunchReady: () -> Boolean = { false },
+        onReturnConfirmed: () -> Unit = {},
         progress: suspend (ApplyProgress) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
-        prefs.edit().putString("applying_source_path",entry.path).apply()
         progress(ApplyProgress("正在讀取已下載漢化",0,0))
         if (!rootMode()) {
-            val raw = File(staging, "native-source").also { it.deleteRecursively() }
-            val prepared = File(staging, "native-prepared").also { it.deleteRecursively(); it.mkdirs() }
+            val language = targetLanguage()
+            val raw = File(staging, "native-source")
             readPack(entry, raw)
+            val directory = nativeLanguageSource(File(raw, "Localize"), language)
             prepareCharacters(raw, progress)
-            normalizeForLanguage(raw, prepared, targetLanguage(), progress)
-            val directory = File(prepared, nativeExportPath(targetLanguage()))
             run {
                 val archive = File(staging, "native-transfer.zip")
                 try {
-                    zipDirectory(directory, archive.outputStream())
+                    zipDirectory(directory, archive.outputStream(), language, progress)
                     progress(ApplyProgress("正在透過 Stellar 寫入原生語言文件", 0, 0))
                     NativeStorageClient.use(context) { service ->
                         ParcelFileDescriptor.open(archive, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                             val callback = object : INativeProgressCallback.Stub() {
+                                override fun onGameLaunchReady(): Boolean = launchGame && onLaunchReady()
+                                override fun canSwitchTasks(): Boolean = launchGame && language.id == "jp" &&
+                                    !rootMode() && targetLanguage() == language &&
+                                    context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == true &&
+                                    context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == false
+                                override fun onGameReturned() = onReturnConfirmed()
                                 override fun onProgress(completed: Int, total: Int) {
                                     nativeProgress?.invoke(completed, total)
                                 }
                             }
-                            val error = service.apply(descriptor, targetLanguage().id, callback)
+                            check(!rootMode() && targetLanguage() == language) { "套用設定已變更，請重試" }
+                            val error = service.apply(descriptor, language.id, launchGame, callback)
                             check(error.isEmpty()) { error }
                         }
                     }
                 } finally { archive.delete() }
             }
-            prefs.edit().putString("native_active_name", entry.name).putString("native_active_language", targetLanguage().id)
-                .putString("native_active_version",entry.version ?: ensurePackIdentity(raw)).putString("native_active_source_path",entry.path).apply()
-            LogRepository.append(context, "INFO", "translation.native_applied", "已寫入原生語言目錄：${entry.name}")
+            val prefix = "native_active_${language.id}_"
+            prefs.edit().putString(prefix + "name", entry.name).putString(prefix + "version", entry.version ?: ensurePackIdentity(raw))
+                .putString(prefix + "source_path", entry.path).apply()
+            runCatching { LogRepository.append(context, "INFO", "translation.native_applied", "已套用至${language.label}：${entry.name}") }
             return@withContext entry.name
         }
         val raw = File(staging, "${safeName(entry.name)}.raw")
         readPack(entry, raw)
+        val sourceVersion = readRootPackSourceVersion(raw)
+        requireSourcePackVersion(entry.version, sourceVersion)
         if (!File(raw, PUA_MARKER).isFile) {
             encodeDirectoryToPua(raw, progress)
             File(raw, PUA_MARKER).writeText("1")
             validateJsonDirectory(File(raw, "Localize"))
-            require(runRoot("rm -rf ${quote(entry.path)} && cp -R ${quote(raw.absolutePath)} ${quote(entry.path)} && chmod -R 0755 ${quote(entry.path)}")) { "無法儲存 PUA 轉換結果" }
         }
-        applyPrepared(raw, entry.name, progress, expectedVersion = entry.version)
+        applyPrepared(raw, entry.name, progress, verifiedSourceVersion = sourceVersion, sourcePath = entry.path)
     }
 
     suspend fun importCustom(uri: Uri, displayName: String): DownloadedTranslation = withContext(Dispatchers.IO) {
@@ -526,7 +584,6 @@ class TranslationRepository(private val context: Context) {
         check(rootMode()) { "無 root 漢化需保留來源字形，不能進行繁簡轉換" }
         val name=activeName()
         check(name!="尚未選擇") {"目前尚未套用漢化"}
-        val keepDownload=runRoot("test -d ${quote("$PUBLIC_DOWNLOADS/${safeName(name)}")}")
         val work=snapshotInstalled("convert-active",progress)
         val result=convertTextFiles(work,conversion,progress)
         require(result.scannedFiles>0) {"目前漢化沒有 JSON 文件"}
@@ -534,27 +591,10 @@ class TranslationRepository(private val context: Context) {
         File(work,".lcpatch-script").writeText(script)
         File(work,PUA_MARKER).writeText("1")
         validateJsonDirectory(File(work,"Localize"))
-        if(keepDownload) savePack(work,name)
         applyPrepared(work,name,progress)
         // applyPrepared replaces the disabled directory directly when disabled;
         // calling setTranslationEnabled(false) again would delete that directory.
         LogRepository.append(context,"INFO","translation.converted","目前套用的 $name ${conversion.label}完成：${result.scannedFiles} 個 JSON")
-        result
-    }
-
-    internal suspend fun convertDownloaded(entry: DownloadedTranslation, conversion: TextConversion, progress: suspend (ApplyProgress) -> Unit = {}): ConversionResult = withContext(Dispatchers.IO) {
-        check(rootMode()) { "無 root 漢化需保留來源字形，不能進行繁簡轉換" }
-        val work = File(staging, "convert-${safeName(entry.name)}").also { it.deleteRecursively() }
-        readPack(entry, work)
-        val result = convertTextFiles(work, conversion, progress)
-        require(result.scannedFiles > 0) { "漢化目錄內沒有 JSON 文件" }
-        File(work, ".lcpatch-script").writeText(if (conversion.id == "traditional") "繁體" else "簡體")
-        File(work, PUA_MARKER).writeText("1")
-        validateJsonDirectory(File(work, "Localize"))
-        if (rootMode()) {
-            require(runRoot("rm -rf ${quote(entry.path)} && cp -R ${quote(work.absolutePath)} ${quote(entry.path)} && chmod -R 0755 ${quote(entry.path)}")) { "無法寫回轉換後的漢化目錄" }
-        } else localPacks.replace(work, safeName(entry.name))
-        LogRepository.append(context, "INFO", "translation.converted", "${entry.name} ${conversion.label}完成：已掃描 ${result.scannedFiles} 個 JSON，內容有變更 ${result.changedFiles} 個")
         result
     }
 
@@ -564,7 +604,7 @@ class TranslationRepository(private val context: Context) {
     fun hasCustomFont(): Boolean = customFontFile() != null
 
     fun translationEnabled(): Boolean = if (rootMode()) prefs.getBoolean("translation_enabled", true)
-        else prefs.contains("native_active_name")
+        else prefs.contains(activeKey("name"))
 
     fun migrateRuntime() {
         if (!rootMode()) return
@@ -769,32 +809,6 @@ class TranslationRepository(private val context: Context) {
         }
     }
 
-    private fun unpackLocalize(zipFile: File, destination: File) {
-        var count = 0
-        var total = 0L
-        ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val relativePath = localizeRelativePath(entry.name) ?: continue
-                val target = File(destination, relativePath).canonicalFile
-                require(target.path.startsWith(destination.canonicalPath + File.separator)) { "漢化包包含不安全路徑" }
-                if (entry.isDirectory) target.mkdirs() else {
-                    require(++count <= 30_000) { "漢化包檔案數過多" }
-                    target.parentFile?.mkdirs()
-                    target.outputStream().buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = zip.read(buffer); if (n < 0) break
-                            total += n; require(total <= 512L * 1024 * 1024) { "漢化包解壓後過大" }
-                            output.write(buffer, 0, n)
-                        }
-                    }
-                }
-            }
-        }
-        require(File(destination, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
-    }
-
     fun pcCoverageSummary(): String = prefs.getString("pc_coverage_summary", "重新套用漢化後，會比對 PC 翻譯並建立內建文字索引") ?: ""
 
     private suspend fun supplementPcTranslations(directory: File, script: String, progress: suspend (ApplyProgress) -> Unit) {
@@ -868,6 +882,33 @@ internal fun parseTranslationCatalog(text: String): List<TranslationEntry> {
     }.toList()
 }
 
+internal fun unpackLocalize(zipFile: File, destination: File) {
+    var count = 0
+    var total = 0L
+    val buffer = ByteArray(64 * 1024)
+    val prefix = destination.canonicalPath + File.separator
+    ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            val relativePath = localizeRelativePath(entry.name) ?: continue
+            val target = File(destination, relativePath).canonicalFile
+            require(target.path.startsWith(prefix)) { "漢化包包含不安全路徑" }
+            if (entry.isDirectory) target.mkdirs() else {
+                require(++count <= 30_000) { "漢化包檔案數過多" }
+                target.parentFile?.mkdirs()
+                target.outputStream().buffered().use { output ->
+                    while (true) {
+                        val n = zip.read(buffer); if (n < 0) break
+                        total += n; require(total <= 512L * 1024 * 1024) { "漢化包解壓後過大" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+        }
+    }
+    require(File(destination, "Localize").isDirectory) { "漢化包缺少 Localize 資料夾" }
+}
+
 internal fun localizeRelativePath(value: String): String? {
     val path = value.replace('\\', '/').trimStart('/')
     val marker = "/Localize/"
@@ -881,25 +922,26 @@ internal fun localizeRelativePath(value: String): String? {
     }
 }
 
+private val languageFilePrefix = Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE)
+
 internal fun correctedLanguageFileName(value: String, prefix: String): String {
     if (!value.endsWith(".json", ignoreCase = true)) return value
     val normalizedPrefix = "${prefix.uppercase()}_"
     if(value == "kr_settings-ui-donttranslate.json") return normalizedPrefix+value
-    return if (Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE).containsMatchIn(value)) {
-        value.replace(Regex("^(JP|KR|EN)_", RegexOption.IGNORE_CASE), normalizedPrefix)
-    } else {
-        normalizedPrefix + value
-    }
+    if (value.startsWith(normalizedPrefix)) return value
+    return normalizedPrefix + value.substring(languageFilePrefix.find(value)?.value?.length ?: 0)
 }
 
+private val unicodeEscape = Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})")
+
 internal fun decodeCjkUnicodeEscapes(value: String): String =
-    Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})").replace(value) { match ->
+    if ("\\u" !in value) value else unicodeEscape.replace(value) { match ->
         val character = match.groupValues[1].toInt(16).toChar()
         if (character.code in 0x3400..0x9FFF || character.code in 0xF900..0xFAFF) character.toString() else match.value
     }
 
 internal fun decodePuaUnicodeEscapes(value: String): String =
-    Regex("(?<!\\\\)\\\\u([0-9a-fA-F]{4})").replace(value) { match ->
+    if ("\\u" !in value) value else unicodeEscape.replace(value) { match ->
         val character = match.groupValues[1].toInt(16).toChar()
         if (character.code in 0xE000..0xF8FF) character.toString() else match.value
     }

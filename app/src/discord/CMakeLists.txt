@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(lcpatch_presence LANGUAGES CXX)
+find_package(discord_partner_sdk REQUIRED CONFIG)
+add_library(lcpatch_presence SHARED presence.cpp)
+target_include_directories(lcpatch_presence PRIVATE "${DISCORD_HEADERS}")
+target_compile_features(lcpatch_presence PRIVATE cxx_std_17)
+target_link_libraries(lcpatch_presence PRIVATE discord_partner_sdk::discord_partner_sdk)
+target_link_options(lcpatch_presence PRIVATE "-Wl,-z,max-page-size=16384")

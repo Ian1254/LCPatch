@@ -18,7 +18,7 @@ class BackgroundApplyStateTest {
         threads.forEach {it.join()}
         assertEquals(1,accepted.get())
         val path=BackgroundApplyState.state.value.packPath
-        BackgroundApplyState.prepared("other-pack")
+        assertFalse(BackgroundApplyState.begin("other-pack"))
         assertEquals(path,BackgroundApplyState.state.value.packPath)
         assertTrue(BackgroundApplyState.state.value.busy)
         BackgroundApplyState.finish("failed",true)
@@ -29,13 +29,10 @@ class BackgroundApplyStateTest {
         BackgroundApplyState.finish("done",false)
     }
 
-    @Test fun preparationIsWaitingAndOnlyWritingLocksOperations() {
+    @Test fun writingLocksOperationsUntilCompletion() {
         BackgroundApplyState.finish("reset",false)
-        BackgroundApplyState.prepared("selected")
-        assertTrue(BackgroundApplyState.state.value.waiting)
         assertFalse(BackgroundApplyState.state.value.busy)
         assertTrue(BackgroundApplyState.begin("selected"))
-        assertFalse(BackgroundApplyState.state.value.waiting)
         BackgroundApplyState.progress(ApplyProgress("write",17,31))
         assertEquals(17,BackgroundApplyState.state.value.progress?.current)
         val revision=BackgroundApplyState.state.value.revision
