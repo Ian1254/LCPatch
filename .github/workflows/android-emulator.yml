@@ -1,0 +1,77 @@
+name: Android emulator
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/src/**'
+      - 'app/build.gradle.kts'
+      - '.github/workflows/android-emulator.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rootless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build test APKs
+        run: |
+          sdkmanager --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
+          ./gradlew --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Run Android 15 tests
+        run: |
+          set -euo pipefail
+          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd -f -n rootless -p "$ANDROID_AVD_HOME/rootless.avd" -k 'system-images;android-35;google_apis;x86_64' <<< no
+          if [ ! -f "$ANDROID_AVD_HOME/rootless.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/rootless.avd" > "$ANDROID_AVD_HOME/rootless.ini"
+          fi
+          test -f "$ANDROID_AVD_HOME/rootless.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x rootless
+          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader > emulator.log 2>&1 &
+          pid=$!
+          trap 'tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; timeout 5 adb emu kill || true' EXIT
+          until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
+            kill -0 "$pid"
+            test "$SECONDS" -lt 300
+            sleep 3
+          done
+          adb shell input keyevent 82
+          adb install -g app/build/outputs/apk/debug/app-debug.apk
+          adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          timeout 150 adb shell am instrument -w com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner | tee tests.txt
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
+          for n in 1 2 3; do
+            adb shell am start -S -W -n com.lcpatch/.MainActivity
+            sleep 4
+            adb shell uiautomator dump /data/local/tmp/lcpatch.xml
+            adb shell cat /data/local/tmp/lcpatch.xml > ui.xml
+            grep -q 'package="com.lcpatch"' ui.xml
+            grep -q 'Stellar' ui.xml
+          done
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: rootless-emulator
+          path: |
+            tests.txt
+            ui.xml
+            emulator.log
+            app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7

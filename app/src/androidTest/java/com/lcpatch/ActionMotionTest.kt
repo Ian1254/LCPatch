@@ -1,0 +1,64 @@
+package com.lcpatch
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Rule
+import org.junit.Test
+
+class ActionMotionTest {
+    @get:Rule val ui = createComposeRule()
+
+    @Test fun progressSemanticsAndClicksDoNotWaitForPaint() {
+        val progress = mutableStateOf<Float?>(.2f)
+        var clicks = 0
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Column {
+                    SystemProgressActionButton("下載", progress.value, busy = progress.value != null) { clicks++ }
+                    SystemTextButton("返回", { clicks++ })
+                }
+            }
+        }
+        val action = ui.onNodeWithText("下載")
+        action.assertIsNotEnabled()
+        val bounds = action.getUnclippedBoundsInRoot()
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { progress.value = .8f }
+        ui.mainClock.advanceTimeBy(32)
+        action.assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+            ProgressBarRangeInfo(.8f, 0f..1f)))
+        ui.onNodeWithText("返回").performClick()
+        ui.runOnIdle { assertEquals(1, clicks); progress.value = null }
+        ui.mainClock.advanceTimeByFrame()
+        action.assertIsEnabled().performClick()
+        ui.runOnIdle { assertEquals(2, clicks) }
+        assertEquals(bounds, action.getUnclippedBoundsInRoot())
+    }
+
+    @Test fun stageResetAndCompletionNeverShowStaleFill() {
+        val progress = mutableStateOf(.8f)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                SystemProgressActionButton("下載", progress.value, busy = true) {}
+            }
+        }
+        val action = ui.onNodeWithText("下載")
+        // Sample the center line away from the label and rounded corners.
+        fun sample() = action.captureToImage().toPixelMap().run { this[width / 4, height / 2] }
+        val filled = sample()
+        ui.mainClock.autoAdvance = false
+        ui.runOnIdle { progress.value = .1f }
+        ui.mainClock.advanceTimeByFrame()
+        assertNotEquals(filled, sample())
+        ui.runOnIdle { progress.value = 1f }
+        ui.mainClock.advanceTimeByFrame()
+        assertEquals(filled, sample())
+    }
+}

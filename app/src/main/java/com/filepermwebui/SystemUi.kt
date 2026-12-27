@@ -16,6 +16,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -261,20 +262,24 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
         false -> Color(if(LocalSystemUiDark.current) 0xFFF47777 else 0xFFB3261E)
         null -> MiuixTheme.colorScheme.onSurfaceVariantSummary
     }
-    val rotation = if(loading) {
+    val rotation = if (loading && android.animation.ValueAnimator.areAnimatorsEnabled()) {
         val transition = rememberInfiniteTransition(label="status spinner")
-        val angle by transition.animateFloat(0f,360f,
+        transition.animateFloat(0f,360f,
             infiniteRepeatable(tween(1000,easing=LinearEasing)),label="status rotation")
-        angle
-    } else 0f
+    } else null
+    val success = !loading && positive == true
+    val check by animateFloatAsState(
+        if (success) 1f else 0f, if (success) tween(160, easing = LinearEasing) else snap(),
+        label = "status check"
+    )
     Row(verticalAlignment=Alignment.CenterVertically, modifier=Modifier.semantics(mergeDescendants=true) {}) {
         Text(text,fontSize=12.sp,lineHeight=18.sp,color=color,maxLines=1)
         if(loading || positive != null) {
             Spacer(Modifier.width(6.dp))
-            Canvas(Modifier.size(16.dp).rotate(rotation).clearAndSetSemantics {}) {
+            Canvas(Modifier.size(16.dp).clearAndSetSemantics {}) {
                 val stroke=1.5.dp.toPx()
                 val inset=stroke/2
-                if(loading) drawArc(color,startAngle=-90f,sweepAngle=270f,useCenter=false,
+                if(loading) drawArc(color,startAngle=(rotation?.value ?: 0f) - 90f,sweepAngle=270f,useCenter=false,
                     topLeft=Offset(inset,inset),size=androidx.compose.ui.geometry.Size(size.width-stroke,size.height-stroke),
                     style=androidx.compose.ui.graphics.drawscope.Stroke(stroke,cap=StrokeCap.Round))
                 else {
@@ -282,8 +287,13 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
                         style=androidx.compose.ui.graphics.drawscope.Stroke(stroke))
                     fun point(x: Float,y: Float)=Offset(size.width*x,size.height*y)
                     if(positive == true) {
-                        drawLine(color,point(.27f,.51f),point(.43f,.66f),stroke,StrokeCap.Round)
-                        drawLine(color,point(.43f,.66f),point(.74f,.34f),stroke,StrokeCap.Round)
+                        // The second stroke is twice as long; keep the pen speed constant.
+                        val start = point(.27f,.51f)
+                        val turn = point(.43f,.66f)
+                        val end = point(.74f,.34f)
+                        val distance = check * 3f
+                        if (distance > 0f) drawLine(color, start, start + (turn - start) * minOf(distance, 1f), stroke, StrokeCap.Round)
+                        if (distance > 1f) drawLine(color, turn, turn + (end - turn) * ((distance - 1f) / 2f), stroke, StrokeCap.Round)
                     } else {
                         drawLine(color,point(.34f,.34f),point(.66f,.66f),stroke,StrokeCap.Round)
                         drawLine(color,point(.66f,.34f),point(.34f,.66f),stroke,StrokeCap.Round)
@@ -322,8 +332,11 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
     val actionInk=systemSurfacePalette().actionInk
     val source=remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val highlight = MiuixTheme.colorScheme.primary
+    val opacity by animateFloatAsState(if (pressed) .10f else 0f,
+        if (pressed || !enabled) snap() else tween(120), label = "action release")
     Box(modifier.heightIn(min=48.dp).widthIn(min=48.dp).clip(RoundedCornerShape(8.dp))
-        .background(if(pressed) MiuixTheme.colorScheme.primary.copy(alpha=.10f) else Color.Transparent)
+        .drawBehind { if (enabled && opacity > 0f) drawRect(highlight, alpha = opacity) }
         .clickable(interactionSource=source,indication=null,enabled=enabled,role=Role.Button,onClick=onClick)
         .padding(horizontal=16.dp,vertical=12.dp),Alignment.Center) {
         Text(text,fontSize=16.sp,lineHeight=24.sp,color=actionInk.copy(alpha=if(enabled) 1f else .38f))
@@ -541,7 +554,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             val cell = (maxWidth-gap*(labels.size-1))/labels.size
             val stride = cell+gap
             val stridePx = with(density) { stride.toPx() }
-            val physics = remember { BottomBarPhysics(targetIndex.toFloat()) }
+            val physics = remember(labels.size) { BottomBarPhysics(targetIndex.toFloat(), labels.size) }
             var revision by remember { mutableIntStateOf(0) }
             var dragging by remember { mutableStateOf(false) }
             val latestTarget by rememberUpdatedState(targetIndex)
@@ -581,7 +594,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             val latestLeft by rememberUpdatedState(with(density) { left.toPx() })
             val latestRight by rememberUpdatedState(with(density) { (left+width).toPx() })
             var previousTime by remember { mutableStateOf(0L) }
-            Row(Modifier.fillMaxWidth().then(if (hyper) Modifier.pointerInput(stridePx) {
+            Row(Modifier.fillMaxWidth().then(if (hyper) Modifier.pointerInput(stridePx, physics) {
                 detectHorizontalDragGestures(onDragStart = { point ->
                     dragging = point.x in latestLeft..latestRight
                     if (dragging) { physics.beginDrag(); previousTime = android.os.SystemClock.uptimeMillis(); revision++ }
@@ -613,13 +626,18 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     }
 }
 
-internal enum class SystemGlyph { Home, Records, Settings, Language, Download, Folder, Shield, Appearance, Font, Sync, Info, Chevron, Check, Play, Back, Close }
+internal enum class SystemGlyph { Mods, Home, Records, Settings, Language, Download, Folder, Shield, Appearance, Font, Sync, Info, Chevron, Check, Play, Back, Close }
 
 private val systemGlyphs = SystemGlyph.entries.associateWith { glyph ->
     ImageVector.Builder(glyph.name, 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f,
             strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
             when (glyph) {
+                SystemGlyph.Mods -> {
+                    moveTo(12f, 2.5f); lineTo(21f, 7.5f); lineTo(12f, 12.5f); lineTo(3f, 7.5f); close()
+                    moveTo(3f, 12f); lineTo(12f, 17f); lineTo(21f, 12f)
+                    moveTo(3f, 16.5f); lineTo(12f, 21.5f); lineTo(21f, 16.5f)
+                }
                 SystemGlyph.Home -> { moveTo(3f,10.5f); lineTo(12f,3f); lineTo(21f,10.5f); moveTo(5.5f,9f); lineTo(5.5f,20f); lineTo(9.5f,20f); lineTo(9.5f,14f); lineTo(14.5f,14f); lineTo(14.5f,20f); lineTo(18.5f,20f); lineTo(18.5f,9f) }
                 SystemGlyph.Records -> { moveTo(7f,3.5f); lineTo(18f,3.5f); quadTo(20f,3.5f,20f,5.5f); lineTo(20f,19f); quadTo(20f,21f,18f,21f); lineTo(6f,21f); quadTo(4f,21f,4f,19f); lineTo(4f,6f); moveTo(8f,8f); lineTo(16f,8f); moveTo(8f,12f); lineTo(16f,12f); moveTo(8f,16f); lineTo(13f,16f) }
                 SystemGlyph.Settings -> { moveTo(12f,2.5f); lineTo(20.2f,7.25f); lineTo(20.2f,16.75f); lineTo(12f,21.5f); lineTo(3.8f,16.75f); lineTo(3.8f,7.25f); close(); moveTo(15.7f,12f); arcTo(3.7f,3.7f,0f,true,true,8.3f,12f); arcTo(3.7f,3.7f,0f,true,true,15.7f,12f) }
@@ -709,7 +727,7 @@ internal fun preferenceGlyph(title: String): SystemGlyph? = when {
     var details by remember { mutableStateOf(false) }
     SystemArrowPreference("運作方式說明",last=last,onClick={details=true})
     if(details) SystemModal("運作方式說明",{details=false}) {
-        Text("Root 模式透過模組載入；離開 Root 模式前請先停用模組漢化。無 Root 模式直接覆蓋語言文件，須安裝並授權 Stellar。",
+        Text("切換至無 Root 時會暫停 Root 漢化與遊戲模組，切回時還原。無 Root 模式需要 Stellar 授權。",
             Modifier.padding(horizontal=24.dp,vertical=8.dp),fontSize=14.sp,lineHeight=22.sp)
         SystemDialogDone({details=false})
     }
@@ -777,7 +795,7 @@ internal data class OverviewUiState(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun SystemTranslationPanel(state: OverviewUiState, onEnabled: (Boolean) -> Unit,
     onLaunch: () -> Unit, onDownload: () -> Unit, workProgress: ApplyProgress? = null, selectedPack: DownloadedTranslation? = null,
-    waitingForGame: Boolean = false, onChoosePack: (() -> Unit)? = null,
+    onChoosePack: (() -> Unit)? = null,
     hasPackUpdate: Boolean = false, packMenu: @Composable () -> Unit = {},
     downloadedUpdate: DownloadedTranslation? = null, onApplyUpdate: (DownloadedTranslation) -> Unit = {}) {
     val selected = state.name != "尚未選擇"
@@ -797,14 +815,13 @@ internal data class OverviewUiState(
                         if (onChoosePack != null) Icon(SystemGlyph.Chevron.vector(), null, Modifier.size(18.dp).rotate(90f),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
-                    if (selected || workProgress != null || waitingForGame) {
+                    if (selected || workProgress != null) {
                         Spacer(Modifier.width(12.dp))
                         val healthy=state.enabled && (!state.rootMode || state.ready && state.fontReady)
-                        val loading = workProgress != null || waitingForGame || (state.enabled && state.checkingRuntime)
+                        val loading = workProgress != null || (state.enabled && state.checkingRuntime)
                         SystemStatusLabel(
                             text = when {
                                 workProgress != null -> "正在套用"
-                                waitingForGame -> "等待套用"
                                 !state.enabled -> "已停用"
                                 state.checkingRuntime -> "正在檢查"
                                 healthy -> "已啟用"
@@ -827,7 +844,6 @@ internal data class OverviewUiState(
                 SystemSecondaryButton("套用已下載更新", { onApplyUpdate(downloadedUpdate) },
                     Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = !state.busy)
             }
-            if(waitingForGame) Text("遊戲進入標題畫面後，點擊通知套用漢化",fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(bottom=12.dp),color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
             if(workProgress != null) SystemLanguageProgress(workProgress)
             SystemButton(if (state.gameInstalled) onLaunch else onDownload, Modifier.fillMaxWidth(), enabled = !state.busy) {
                 Text(if (state.gameInstalled) "啟動遊戲" else "取得漢化資源", fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -930,7 +946,6 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
     val fraction = progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val shape = RoundedCornerShape(if (LocalSystemUiStyle.current == SystemUiStyle.HyperOS4) 16.dp else 50.dp)
     val ink = MiuixTheme.colorScheme.onSurface
-    val fill = fraction ?: 0f
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
         .background(if (busy) primary.copy(alpha=.14f).compositeOver(MiuixTheme.colorScheme.surfaceContainer)
             else if (enabled) primary else ink.copy(alpha=.08f))
@@ -941,9 +956,6 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
                 progressBarRangeInfo = if (fraction == null) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(fraction, 0f..1f)
             }
         }.clickable(enabled = enabled && !busy, onClick = onClick), Alignment.Center) {
-        if (busy && fraction != null && fraction > 0f) Box(Modifier.matchParentSize().drawBehind {
-            drawRect(primary, size=androidx.compose.ui.geometry.Size(size.width * fill, size.height))
-        })
         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f, fill = false), color = if (busy) ink else if (enabled) Color.White else ink.copy(alpha = .38f),
@@ -952,14 +964,19 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
                 color = ink, size = 16.dp, modifier = Modifier.clearAndSetSemantics {}
             )
         }
-        if (busy && fill > 0f) Box(
-            Modifier.matchParentSize().drawWithContent {
-                clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(text, Modifier.clearAndSetSemantics {}.padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White,
-                fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (busy && fraction != null && fraction > 0f) {
+            // Only interpolate the paint. Semantics, completion and stage resets are immediate.
+            val fill by animateFloatAsState(fraction, tween(100, easing = LinearOutSlowInEasing), label = "action progress")
+            Box(Modifier.matchParentSize().drawWithContent {
+                val edge = if (fraction == 1f) 1f else minOf(fill, fraction)
+                clipRect(right = size.width * edge) {
+                    drawRect(primary)
+                    this@drawWithContent.drawContent()
+                }
+            }, contentAlignment = Alignment.Center) {
+                Text(text, Modifier.clearAndSetSemantics {}.padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White,
+                    fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
         }
     }
 }
@@ -1061,12 +1078,18 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
         labels.forEachIndexed { i,label ->
             val selected=i==index
             val source=remember { MutableInteractionSource() }
+            val pressed by source.collectIsPressedAsState()
+            val scale by animateFloatAsState(if (pressed) .91f else 1f,
+                tween(if (pressed) 70 else 130, easing = LinearOutSlowInEasing), label = "tab press")
             val base=MiuixTheme.colorScheme.onSurfaceContainer
             val ink=base.copy(alpha=if(selected) 1f else .4f)
             Column(Modifier.weight(1f).heightIn(min=64.dp)
                 .selectable(selected,interactionSource=source,indication=null,role=Role.Tab) {onSelected(i)}
                 .padding(top=8.dp,bottom=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Icon(icons[i],null,Modifier.size(26.dp),tint=ink)
+                Icon(icons[i],null,Modifier.size(26.dp).graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },tint=ink)
                 Spacer(Modifier.height(4.dp))
                 Text(label,fontSize=12.sp,lineHeight=18.sp,color=ink,fontWeight=if(selected) FontWeight.Bold else FontWeight.Normal)
             }

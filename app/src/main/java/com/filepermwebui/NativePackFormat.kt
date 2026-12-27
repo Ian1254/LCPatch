@@ -1,6 +1,29 @@
 package com.lcpatch
 
 import java.io.File
+import org.json.JSONTokener
+
+/** Scan metadata for PUA too, but only parse language files under Localize. */
+internal fun validateNativePack(directory: File, read: (File) -> String = { it.readText() }) {
+    require(!File(directory, ".lcpatch-pua").exists()) { "此漢化包包含 PUA 轉碼，請改用無 root 日文字形漢化包" }
+    val localizePrefix = File(directory, "Localize").path + File.separator
+    var found = false
+    for (file in directory.walkTopDown()) {
+        if (!file.extension.equals("json", true) || !file.isFile) continue
+        val text = read(file)
+        require(decodePuaUnicodeEscapes(text).none { it.code in 0xE000..0xF8FF }) {
+            "無 root 模式無法顯示 PUA 字元，請匯入已替換日文字形的漢化包"
+        }
+        if (!file.path.startsWith(localizePrefix)) continue
+        found = true
+        try {
+            JSONTokener(text).nextValue()
+        } catch (error: Exception) {
+            throw IllegalArgumentException("JSON 格式錯誤：${file.name}", error)
+        }
+    }
+    require(found) { "漢化目錄內沒有 JSON 文件" }
+}
 
 internal fun nativeExportPath(language: OverrideLanguage): String {
     require(language.id in setOf("jp", "kr")) { "無 root 模式只支援日語與韓語" }

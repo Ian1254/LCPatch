@@ -71,6 +71,29 @@ class MainTaskViewModel(application: Application) : AndroidViewModel(application
     fun launchTask(block: suspend CoroutineScope.() -> Unit): Job =
         viewModelScope.launch(block = block)
 
+    internal fun launchGame(prepare: suspend () -> Boolean, open: () -> Unit): Job? {
+        if (applying.value || installingEntryKey.value != null || BackgroundApplyState.state.value.busy) return null
+        applying.value = true
+        applyProgress.value = ApplyProgress("正在啟動遊戲", 0, 0)
+        return launchTask {
+            try {
+                if (!prepare()) runCatching {
+                    LogRepository.append(getApplication<Application>(), "ERROR", "game.prepare_failed", "啟動前無法同步漢化，將以遊戲現有文件啟動")
+                }
+                open()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: android.content.ActivityNotFoundException) {
+                error("找不到遊戲啟動入口")
+            } catch (e: Exception) {
+                error("無法啟動遊戲（${e.javaClass.simpleName}）")
+            } finally {
+                applyProgress.value = null
+                applying.value = false
+            }
+        }
+    }
+
     fun info(value: String) {
         retryAction = null
         notice.value = UiNotice(value, UiNoticeKind.Info, ++noticeSequence)

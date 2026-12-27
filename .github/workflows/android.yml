@@ -15,6 +15,19 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
+      - name: Fetch pinned native translation fixture for integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pack="$RUNNER_TEMP/lcpatch-jp-v1.121.1.zip"
+          if curl --fail --silent --show-error --location --proto '=https' --max-time 60 --max-filesize 8000000 \
+            'https://github.com/pzwboy/LocalizeLimbusCompanyForAndroid/releases/download/v1.121.1/jp.zip' -o "$pack"; then
+            echo "9c672eb21e097f6b3dc7c62bbcfc7c38355892d7ce497d5547ff39150f9b454e  $pack" | sha256sum --check
+            echo "LCPATCH_NATIVE_REFERENCE_ZIP=$pack" >> "$GITHUB_ENV"
+          else
+            echo '::warning::Native fixture unavailable; skipping real archive tests.'
+          fi
+
       - name: Run shared Android validation
         uses: ./.github/actions/android-build
 

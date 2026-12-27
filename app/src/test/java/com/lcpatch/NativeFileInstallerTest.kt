@@ -9,6 +9,63 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class NativeFileInstallerTest {
+    @Test fun failedHandoffLeavesGameUpdateUntouchedAndRemovesStaging() {
+        val root = Files.createTempDirectory("overlay-task").toFile()
+        try {
+            val file = File(root, "jp/JP_MainUIText.json").apply { parentFile.mkdirs(); writeText("old") }
+            val patch = LiveTask(12, "abc", 411)
+            val game = LiveTask(57, "def", 422)
+            var front = patch
+            val handoff = GameTaskHandoff({ TaskSnapshot(patch, game, front, if (front == patch) game else patch) },
+                { true }, { error("denied") })
+            val failure = assertThrows(IllegalStateException::class.java) {
+                NativeFileInstaller(root).applyOverlay(archive(file.name to "translated"), "jp", launch = {
+                    handoff.launch {
+                        front = game
+                        file.writeText("updated")
+                        true
+                    }
+                }, handoff = handoff)
+            }
+            assertEquals("denied", failure.message)
+            assertEquals("updated", file.readText())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun reapplySkipsIdenticalBytesButReplacesSameSizeChanges() {
+        val root = Files.createTempDirectory("overlay-repeat").toFile()
+        try {
+            val text = "a".repeat(65536) + "old"
+            val jp = File(root, "jp").apply { mkdirs() }
+            val same = File(jp, "JP_Same.json").apply { writeText(text) }
+            val changed = File(jp, "JP_Changed.json").apply { writeText(text) }
+            assertTrue(same.setLastModified(1600000000000L))
+            val timestamp = same.lastModified()
+            val next = text.dropLast(3) + "new"
+            NativeFileInstaller(root).applyOverlay(archive(same.name to text, changed.name to next), "jp")
+            assertEquals(timestamp, same.lastModified())
+            assertEquals(next, changed.readText())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun invalidLateEntryDoesNotPartiallyPublish() {
+        val root = Files.createTempDirectory("overlay-preflight").toFile()
+        try {
+            val jp = File(root, "jp").apply { mkdirs() }
+            val original = File(jp, "JP_Original.json").apply { writeText("old") }
+            File(jp, "blocked").writeText("file")
+            val installer = NativeFileInstaller(root)
+            for (bad in listOf("blocked/JP_Test.json" to "new", "JP_Test.json" to "")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    installer.applyOverlay(archive(original.name to "new", bad), "jp")
+                }
+                assertEquals("old", original.readText())
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     private fun archive(vararg items: Pair<String,String>)=ByteArrayOutputStream().also {out ->
         ZipOutputStream(out).use {zip -> items.forEach {(path,text) -> zip.putNextEntry(ZipEntry(path));zip.write(text.toByteArray());zip.closeEntry()}}
     }.toByteArray().inputStream()
@@ -68,7 +125,7 @@ class NativeFileInstallerTest {
             }
             assertEquals("translated",file.readText())
             assertEquals("game-updated",marker.readText())
-            assertFalse(File(root,".lcpatch-native-stage").exists())
+            assertFalse(File(root.parentFile, ".${root.name}.lcpatch-native-stage").exists())
         } finally {root.deleteRecursively()}
     }
 }

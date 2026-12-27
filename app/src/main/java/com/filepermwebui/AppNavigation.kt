@@ -10,9 +10,12 @@ internal const val DOWNLOADED = 6
 internal const val DISPLAY = 7
 internal const val CONVERSION = 8
 internal const val UPDATE = 9
+internal const val GAME_MODS = 10
 internal const val TOP_LEVEL_CONTAINER = -1
 
 internal val TOP_LEVEL_PAGES = listOf(OVERVIEW, LOGS, SETTINGS)
+
+internal val ROOT_TOP_LEVEL_PAGES = listOf(OVERVIEW, GAME_MODS, LOGS, SETTINGS)
 
 internal data class NavigationState(
     val page: Int,
@@ -21,9 +24,9 @@ internal data class NavigationState(
 ) {
     fun navigateTo(target: Int): NavigationState {
         if (target == page) return this
-        return if (target in TOP_LEVEL_PAGES) {
-            val currentIndex = TOP_LEVEL_PAGES.indexOf(page)
-            val targetIndex = TOP_LEVEL_PAGES.indexOf(target)
+        return if (target in ROOT_TOP_LEVEL_PAGES) {
+            val currentIndex = ROOT_TOP_LEVEL_PAGES.indexOf(page)
+            val targetIndex = ROOT_TOP_LEVEL_PAGES.indexOf(target)
             NavigationState(
                 page = target,
                 stack = intArrayOf(),
@@ -66,6 +69,7 @@ internal fun pageTitle(page: Int): String = when (page) {
     DOWNLOADED -> "已下載漢化"
     DISPLAY -> "介面與顯示"
     CONVERSION -> "繁簡轉換"
+    GAME_MODS -> "遊戲模組"
     ONBOARDING -> "環境與權限"
     else -> ""
 }

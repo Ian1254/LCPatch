@@ -10,17 +10,19 @@ import java.security.MessageDigest
 
 object CrashDiagnostics {
     private var lastCaptureElapsedRealtime: Long? = null
+    private var lastRootMode: Boolean? = null
     private const val MIN_CAPTURE_INTERVAL_MS = 60_000L
 
     @Synchronized
     @JvmOverloads
     fun capture(context: Context, force: Boolean = false) {
+        val root = TranslationRepository(context).rootMode()
         val now = SystemClock.elapsedRealtime()
         val last = lastCaptureElapsedRealtime
-        if (!force && last != null && now - last in 0 until MIN_CAPTURE_INTERVAL_MS) return
+        if (!force && lastRootMode == root && last != null && now - last in 0 until MIN_CAPTURE_INTERVAL_MS) return
         val sections = GameDiagnosticCollector { request ->
             RootShell.run(request.command, timeoutMs = 6_000L, maxOutputChars = request.maxChars, keepTail = request.keepTail)
-        }.collect(TranslationRepository(context).rootMode())
+        }.collect(root)
         val previous = readSections(context, "game-diagnostics.json")
         val history = readSections(context, "game-diagnostics-history.json").associateBy { it.source }.toMutableMap()
         previous.filter { it.text.isNotBlank() && it.status in setOf(DiagnosticStatus.COLLECTED, DiagnosticStatus.TRUNCATED) }
@@ -35,6 +37,7 @@ object CrashDiagnostics {
             LogRepository.append(context, "INFO", "diagnostics.capture", sections.joinToString("；") { "${it.source}：${it.status.label}" })
             prefs.edit().putString("last_capture_hash", digest).apply()
         }
+        lastRootMode = root
         lastCaptureElapsedRealtime = SystemClock.elapsedRealtime()
     }
 
