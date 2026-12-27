@@ -146,6 +146,7 @@ jobs:
             --jq ".[] | select(.isPrerelease == true and .tagName != \"$PRESERVED_BETA_125_2\" and .tagName != \"$PRESERVED_BETA_124_1\" and .tagName != \"$PRESERVED_BETA_123_5\" and .tagName != \"$PRESERVED_BETA_123_4\" and .tagName != \"$PRESERVED_BETA_123_3\" and .tagName != \"$PRESERVED_BETA_123_1\" and .tagName != \"$PRESERVED_BETA_122_1\" and .tagName != \"$PRESERVED_BETA_122_10\" and .tagName != \"$PRESERVED_BETA_122_18\" and .tagName != \"$RELEASE_TAG\" and .tagName != \"$PRESERVED_TAG\" and .tagName != \"$PRESERVED_BETA18_TAG\" and .tagName != \"$PRESERVED_BETA19_TAG\" and .tagName != \"$PRESERVED_BETA21_TAG\" and .tagName != \"$PRESERVED_BETA22_TAG\" and .tagName != \"$PRESERVED_BETA23_TAG\") | .tagName" |
           while IFS= read -r OLD_TAG; do
             test -n "$OLD_TAG" || continue
+            if [[ "$RELEASE_TAG" == "v1.2.7-beta.3" && "$OLD_TAG" == "v1.2.7-beta.2" ]]; then continue; fi
             echo "Removing old prerelease $OLD_TAG"
             gh release delete "$OLD_TAG" --cleanup-tag --yes
           done
