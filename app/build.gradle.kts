@@ -108,6 +108,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.10.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.0")
     testImplementation("org.json:json:20240303")
     testImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
     testImplementation("androidx.compose.ui:ui-tooling:1.10.0")
