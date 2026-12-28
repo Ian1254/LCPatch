@@ -27,7 +27,6 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.*
-import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateFloatAsState
@@ -69,11 +68,11 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.*
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.colorFilter
-import com.kyant.backdrop.effects.vibrancy
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.blur
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -92,7 +91,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Document
+import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -104,6 +107,14 @@ import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference as MiuixDropdo
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+
+// Both navigation styles take ImageVector. Build each symbol once, not on every pager frame.
+internal object AppSymbols {
+    val Home by lazy { MiuixIcons.Symbol.HomeScreen.toImageVector() }
+    val Logs by lazy { MiuixIcons.Symbol.Document.toImageVector() }
+    val Settings by lazy { MiuixIcons.Symbol.Settings.toImageVector() }
+    val Back by lazy { MiuixIcons.Symbol.Back.toImageVector() }
+}
 
 internal enum class SystemUiStyle(val id: String, val label: String) {
     HyperOS4("hyperos4", "hyper");
@@ -189,7 +200,7 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
         scrollBehavior=scrollBehavior?:top.yukonga.miuix.kmp.basic.MiuixScrollBehavior(),
         navigationIcon={
             if(showBack) top.yukonga.miuix.kmp.basic.IconButton(onClick=onBack) {
-                Icon(MiuixIcons.Back,contentDescription="返回")
+                Icon(AppSymbols.Back,contentDescription="返回")
             }
         })
 }
@@ -471,7 +482,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val available=LocalConfiguration.current.screenHeightDp.dp*.88f
     val shape=RoundedCornerShape(36.dp)
     val scene=LocalSystemPanelBackdrop.current.takeIf { LocalSystemMaterialEnabled.current && android.os.Build.VERSION.SDK_INT>=31 }
-    val glass=if(scene!=null) Modifier.drawBackdrop(scene,shape={shape},effects={ blur(24.dp.toPx()) },highlight=null,shadow=null) else Modifier
+    val glass=if(scene!=null) Modifier.drawBackdrop(scene,shape={shape},effects={ blur(24.dp.toPx()) }) else Modifier
     Column(modifier.widthIn(max=480.dp).fillMaxWidth().heightIn(max=available)
         .shadow(20.dp,shape).clip(shape).then(glass)
         .background(palette.sheet.copy(alpha=if(scene!=null) .92f else 1f))
@@ -510,37 +521,27 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val preferredWidth = if (hyper) (labels.size*88-(labels.size-1)*10+6).dp else (labels.size*70+24+(labels.size-1)*8).dp
     val shape = if (floating) CircleShape else RoundedCornerShape(0.dp)
     val hazeStyle = remember(hyper) { HazeBlurStyle { blurRadius(if (hyper) 20.dp else 30.dp) } }
-    val glass = when {
-        hazeState != null -> Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = hazeStyle)
-        backdrop != null -> Modifier.drawBackdrop(backdrop, shape = { shape }, effects = {
-            if (hyper) {
-                blur(20.dp.toPx())
-                // Source Pured_Thin_Glass, alpha-aware PLUS_DARKER on the opaque page capture.
-                val subtract = if (dark) -26f else -5f
-                colorFilter(ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-                    1f,0f,0f,0f,subtract, 0f,1f,0f,0f,subtract, 0f,0f,1f,0f,subtract, 0f,0f,0f,1f,0f))))
-                if (dark) {
-                    colorFilter(ColorFilter.tint(Color(0x66565656), BlendMode.Luminosity))
-                    colorFilter(ColorFilter.tint(Color(0x993F3F3F), BlendMode.Overlay))
-                } else {
-                    colorFilter(ColorFilter.tint(Color(0x99FFFFFF), BlendMode.Softlight))
-                    colorFilter(ColorFilter.tint(Color(0x66FFFFFF), BlendMode.Hardlight))
-                }
-            } else {
-                blur(25f, edgeTreatment = TileMode.Mirror)
-                colorFilter(ColorFilter.tint(Color(if (dark) 0x80666666 else 0xB3666666), if (dark) BlendMode.Overlay else BlendMode.ColorDodge))
-                colorFilter(ColorFilter.tint(Color(if (dark) 0xB3262626 else 0x99F5F5F5), BlendMode.Luminosity))
-            }
-        }, highlight = null, shadow = null)
-        else -> Modifier
+    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottom = maxOf(24.dp, inset + 8.dp)
+    if (backdrop != null && hazeState == null) {
+        val items = remember(labels, icons) {
+            labels.mapIndexed { i, label -> GlassNavigationItem(icon = icons[i], label = label) }
+        }
+        Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom), Alignment.Center) {
+            GlassNavigationBar(
+                items = items, selectedIndex = targetIndex, onSelect = onSelected, backdrop = backdrop,
+                modifier = Modifier.widthIn(max = preferredWidth), height = barHeight,
+                defaultWindowInsetsPadding = false
+            )
+        }
+        return
     }
-    val tint = if (backdrop != null && hazeState == null) Color.Transparent else if (hazeState != null)
+    val glass = if (hazeState != null) Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = hazeStyle) else Modifier
+    val tint = if (hazeState != null)
         (if (dark) Color(0xFF272727) else Color.White).copy(alpha = .56f)
         else Color(if (dark) 0xFF1E1E1E else 0xFFFAFAFA)
     val rim = if(dark) Brush.linearGradient(listOf(Color.White.copy(alpha=.4f),Color.White.copy(alpha=.1f),Color.White.copy(alpha=.2f)))
         else Brush.linearGradient(listOf(Color.Black.copy(alpha=.18f),Color.Black.copy(alpha=.08f),Color.Black.copy(alpha=.14f)))
-    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottom = if (!floating) inset else if (hyper) maxOf(24.dp,inset+8.dp) else inset+8.dp
     val sources = remember(labels.size) { List(labels.size) { MutableInteractionSource() } }
     val pressed = sources.map { it.collectIsPressedAsState().value }
     val hovered = sources.map { it.collectIsHoveredAsState().value || it.collectIsFocusedAsState().value }

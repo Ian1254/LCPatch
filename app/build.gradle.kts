@@ -31,7 +31,9 @@ android {
         if (name == "screenshotTest") kotlin.srcDir("src/test/java/com/filepermwebui")
     }
     namespace = "com.lcpatch"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
@@ -93,10 +95,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.documentfile:documentfile:1.1.0")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.3")
+    val miuix = "0.9.5-rc06"
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuix")
     implementation("dev.chrisbanes.haze:haze:2.1.0")
     implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
     implementation("com.github.houbb:opencc4j:1.14.0")
@@ -108,13 +112,14 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.10.0")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.0")
+    val composeUi = "1.13.0"
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:$composeUi")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:$composeUi")
     testImplementation("org.json:json:20240303")
     testImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    testImplementation("androidx.compose.ui:ui-tooling:1.10.0")
+    testImplementation("androidx.compose.ui:ui-tooling:$composeUi")
     screenshotTestImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    screenshotTestImplementation("androidx.compose.ui:ui-tooling:1.10.0")
+    screenshotTestImplementation("androidx.compose.ui:ui-tooling:$composeUi")
     screenshotTestImplementation("junit:junit:4.13.2")
     screenshotTestImplementation("org.json:json:20240303")
 }

@@ -17,7 +17,7 @@ runs:
 
     - name: Install Android build packages
       shell: bash
-      run: sdkmanager --channel=3 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      run: sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0' 'ndk;27.2.12479018'
 
     - name: Set up Gradle
       uses: gradle/actions/setup-gradle@v6

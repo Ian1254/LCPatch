@@ -15,8 +15,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.animateContentSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +54,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -124,16 +123,15 @@ import com.lcpatch.SystemTextButton as TextButton
 import com.lcpatch.SystemArrowPreference as ArrowPreference
 import com.lcpatch.SystemSwitchPreference as SwitchPreference
 import com.lcpatch.SystemDropdownPreference as OverlayDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import com.kyant.backdrop.backdrops.layerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import rikka.shizuku.Shizuku
 
 private val PreferenceItemModifier = Modifier
@@ -254,6 +252,7 @@ class MainActivity : ComponentActivity() {
             appPrefs.edit().putBoolean("show_update_prompts", enabled).apply()
         }
         val overviewListState = rememberLazyListState()
+        val modsListState = rememberLazyListState()
         val settingsListState = rememberLazyListState()
         val logsListState = rememberLazyListState()
         val aboutListState = rememberLazyListState()
@@ -265,6 +264,7 @@ class MainActivity : ComponentActivity() {
         val conversionListState = rememberLazyListState()
         val pageListState = when (page) {
             OVERVIEW -> overviewListState
+            GAME_MODS -> modsListState
             SETTINGS -> settingsListState
             LOGS -> logsListState
             ABOUT -> aboutListState
@@ -673,6 +673,20 @@ class MainActivity : ComponentActivity() {
         fun navigateBack() {
             applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateBack())
         }
+        // Commit a swipe only after settling. A new tab click cancels the previous
+        // observation, so a cancelled animation cannot undo a newer selection.
+        LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
+            var moving = false
+            snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
+                if (moving && !scrolling && page in topPages && pagerState.currentPageOffsetFraction == 0f) {
+                    val settled = topPages.getOrNull(pagerState.settledPage)
+                    if (settled != null && settled != page) {
+                        applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateTo(settled))
+                    }
+                }
+                moving = scrolling
+            }
+        }
         fun startNativeApply(path: String, launch: Boolean = false) {
             try {
                 TranslationApplyService.start(this@MainActivity, path, launch)
@@ -963,6 +977,7 @@ class MainActivity : ComponentActivity() {
         val renderPage: @Composable (Int, PaddingValues) -> Unit = { visiblePage, padding ->
             val visibleListState = when (visiblePage) {
                 OVERVIEW -> overviewListState; SETTINGS -> settingsListState; LOGS -> logsListState
+                GAME_MODS -> modsListState
                 ABOUT -> aboutListState; UPDATE -> updateListState; DOWNLOAD -> downloadListState; ONBOARDING -> onboardingListState
                 DOWNLOADED -> downloadedListState; DISPLAY -> displayListState; else -> conversionListState
             }
@@ -1248,9 +1263,10 @@ class MainActivity : ComponentActivity() {
             // AnimatedContent keeps outgoing and incoming branches alive together.
             // Each branch must own its recording layer so they never write into
             // the same GraphicsLayer during a transition.
-            val branchBarBackdrop = rememberBarBackdrop()
+            val branchBarBackdrop = if (blurEnabled) rememberBarBackdrop() else null
             val branchHazeState = rememberHazeState()
-            val activeHazeState = if (blurEnabled && hazeRendererEnabled) branchHazeState else null
+            val activeHazeState = if (blurEnabled && (hazeRendererEnabled ||
+                (branchBarBackdrop == null && Build.VERSION.SDK_INT >= 31))) branchHazeState else null
             val activeBarBackdrop = if (blurEnabled && !hazeRendererEnabled) branchBarBackdrop else null
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
@@ -1306,10 +1322,10 @@ class MainActivity : ComponentActivity() {
                                         index = pagerState.currentPage,
                                         labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
                                         icons = topPages.map { when (it) {
-                                            OVERVIEW -> MiuixIcons.Home
+                                            OVERVIEW -> AppSymbols.Home
                                             GAME_MODS -> SystemGlyph.Mods.vector()
-                                            LOGS -> Icons.Default.List
-                                            else -> MiuixIcons.Settings
+                                            LOGS -> AppSymbols.Logs
+                                            else -> AppSymbols.Settings
                                         } },
                                         floating = navigationStyle == "floating",
                                         backdrop = activeBarBackdrop,
@@ -1336,9 +1352,12 @@ class MainActivity : ComponentActivity() {
                         if (topLevelScreen) {
                             // Keep the lazy item provider and its page count in the same composition.
                             key(pagerState) {
+                                val fling = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PagerNavigationSpringSpec)
                                 HorizontalPager(
                                     state = pagerState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages),
+                                    flingBehavior = fling,
+                                    pageNestedScrollConnection = PagerGestureNestedScrollConnection,
                                     beyondViewportPageCount = 1,
                                     userScrollEnabled = false
                                 ) { index ->

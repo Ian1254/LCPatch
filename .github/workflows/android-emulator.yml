@@ -28,7 +28,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Build test APKs
         run: |
-          sdkmanager --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
+          sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0'
           ./gradlew --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Run Android 15 tests
         run: |

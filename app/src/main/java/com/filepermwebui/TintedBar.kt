@@ -28,20 +28,19 @@ import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.isRenderEffectSupported
+import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.drawBackdrop
+import top.yukonga.miuix.kmp.blur.progressiveBlur
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Haze 2.1 proof-of-concept renderer. Deliberately opt-in: the established
- * AGSL shader stays the default while we compare visual stability on-device.
- * Capture is explicit via Modifier.hazeSource(state) on the page content.
- */
+/** Compatibility renderer for devices without runtime shaders or when requested. */
 @Composable
 private fun HazeExperimentalTopBlur(state: HazeState, height: Dp) {
     val surface = MiuixTheme.colorScheme.surface
@@ -79,8 +78,19 @@ private fun HazeExperimentalTopBlur(state: HazeState, height: Dp) {
 /** Shared, live backdrop source for page content and all glass chrome. */
 @Composable
 internal fun rememberBarBackdrop(): LayerBackdrop? {
-    if (!isRenderEffectSupported()) return null
-    return rememberLayerBackdrop { drawContent() }
+    if (!isRuntimeShaderSupported()) return null
+    return rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+}
+
+@Composable
+private fun BarGlass(backdrop: Backdrop, modifier: Modifier, tint: Float) {
+    val surface = MiuixTheme.colorScheme.surface
+    Box(modifier.drawBackdrop(
+        backdrop = backdrop,
+        shape = { androidx.compose.ui.graphics.RectangleShape },
+        effects = { progressiveBlur(32.dp.toPx(), gradient = ProgressiveBlur.Top) },
+        progressiveGradient = ProgressiveBlur.Top
+    ).background(Brush.verticalGradient(listOf(surface.copy(alpha = tint), surface.copy(alpha = 0f)))))
 }
 
 /**
@@ -106,14 +116,7 @@ internal fun TopLevelProgressiveBar(
         if (hazeState != null) {
             HazeExperimentalTopBlur(hazeState, barHeight)
         } else if (backdrop != null) {
-            ProgressiveBlurTopBar(
-                backdrop = backdrop,
-                modifier = Modifier.fillMaxWidth(),
-                height = barHeight,
-                tintIntensity = 0.42f,
-                tintColor = surface,
-                edgeFadeStart = 0.76f
-            ) {}
+            BarGlass(backdrop, Modifier.matchParentSize(), .42f)
         } else {
             Box(Modifier.fillMaxWidth().height(barHeight).background(surface))
         }
@@ -151,14 +154,7 @@ internal fun TintedBar(
         if (hazeState != null) {
             HazeExperimentalTopBlur(hazeState, barHeight)
         } else if (backdrop != null) {
-            ProgressiveBlurTopBar(
-                backdrop = backdrop,
-                modifier = Modifier.matchParentSize(),
-                height = barHeight,
-                tintIntensity = 0.18f,
-                tintColor = surface,
-                edgeFadeStart = 0.80f
-            ) {}
+            BarGlass(backdrop, Modifier.matchParentSize(), .18f)
         } else {
             Box(Modifier.matchParentSize().background(surface))
         }

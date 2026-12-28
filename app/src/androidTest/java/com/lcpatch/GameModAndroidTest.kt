@@ -66,7 +66,7 @@ class GameModAndroidTest {
         val seen = linkedSetOf<String>()
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             if (!n.refresh()) return null
-            val label = n.text?.toString()?.trim()
+            val label = (n.text ?: n.contentDescription)?.toString()?.trim()
             if (!label.isNullOrEmpty()) {
                 seen.add(label.take(40))
                 if (label == text || label.lines().any { it.trim() == text } || label.startsWith("$text,")) {
@@ -123,12 +123,14 @@ class GameModAndroidTest {
             val tabs = mutableListOf<String>()
             fun collect(n: AccessibilityNodeInfo) {
                 if (!n.refresh()) return
-                if (n.isClickable && n.text?.toString() in listOf("概觀", "模組", "日誌", "設定")) {
-                    tabs.add(n.text.toString())
+                val label = (n.text ?: n.contentDescription)?.toString()
+                if (n.isClickable && label != null && label in listOf("概觀", "模組", "日誌", "設定")) {
+                    tabs.add(label)
                 }
                 for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it) }
             }
             collect(requireNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+            assertTrue("底欄缺少原有分頁：$tabs", tabs.containsAll(listOf("概觀", "日誌", "設定")))
             assertFalse("停用後仍有模組分頁：$tabs", "模組" in tabs)
             click("日誌")
             click("設定")

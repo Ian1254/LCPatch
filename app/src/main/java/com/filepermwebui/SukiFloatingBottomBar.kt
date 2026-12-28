@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,9 +56,6 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.floor
@@ -281,9 +276,9 @@ private fun NavigationRow(
     modifier: Modifier
 ) {
     Row(modifier) {
-        NavigationItem("概觀", MiuixIcons.Home, 0, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
-        NavigationItem("日誌", Icons.Default.List, 1, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
-        NavigationItem("設定", MiuixIcons.Settings, 2, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
+        NavigationItem("概觀", AppSymbols.Home, 0, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
+        NavigationItem("日誌", AppSymbols.Logs, 1, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
+        NavigationItem("設定", AppSymbols.Settings, 2, visualPosition, semanticsIndex, mutedColor, selectedColor, onTargetSelected)
     }
 }
 

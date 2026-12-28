@@ -26,20 +26,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
 import com.android.tools.screenshot.PreviewTest
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import com.kyant.backdrop.backdrops.layerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 class PcTranslationSupplementTest {
     @Test fun upstreamLatinNamesAreAlignedRatherThanReportedAsMissingTranslation() {
@@ -328,7 +323,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
                 topBar = { TopLevelProgressiveBar(backdrop, pageTitles = listOf("LCPatch", "日誌", "設定"),
                     pagePosition = page.toFloat(), collapseFraction = collapse,actions={if(page==1) SystemLogOverflow(false,{},{},{})}) },
                 bottomBar = { SystemBottomNavigation(page, listOf("概觀", "日誌", "設定"),
-                    listOf(MiuixIcons.Home, Icons.Default.List, MiuixIcons.Settings),
+                    listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings),
                     floating, backdrop = backdrop, onSelected = {}) }
             ) { padding ->
                 Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier).background(MiuixTheme.colorScheme.surface)) {
@@ -502,7 +497,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 @Composable fun StandardNeutral()=SystemUiTheme(SystemUiStyle.HyperOS4,"dark") {
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
         listOf(0,2).forEach { index ->
-            SystemStandardBottomNavigation(index,listOf("概觀","日誌","設定"),listOf(MiuixIcons.Home,Icons.Default.List,MiuixIcons.Settings),{})
+            SystemStandardBottomNavigation(index,listOf("概觀","日誌","設定"),listOf(AppSymbols.Home,AppSymbols.Logs,AppSymbols.Settings),{})
         }
     }
 }
@@ -707,7 +702,7 @@ class InstalledIdentityAndLogDateTest {
     Box(Modifier.fillMaxWidth().height(56.dp),contentAlignment=androidx.compose.ui.Alignment.Center) {
         Text(title,fontSize=20.sp,lineHeight=28.sp)
         Box(Modifier.align(androidx.compose.ui.Alignment.CenterStart).padding(start=12.dp).size(48.dp),contentAlignment=androidx.compose.ui.Alignment.Center) {
-            top.yukonga.miuix.kmp.basic.Icon(MiuixIcons.Back,"返回",Modifier.size(26.dp),tint=MiuixTheme.colorScheme.onSurface)
+            top.yukonga.miuix.kmp.basic.Icon(AppSymbols.Back,"返回",Modifier.size(26.dp),tint=MiuixTheme.colorScheme.onSurface)
         }
     }
 }
