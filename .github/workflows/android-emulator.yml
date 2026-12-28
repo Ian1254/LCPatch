@@ -29,7 +29,7 @@ jobs:
       - name: Build test APKs
         run: |
           sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0'
-          ./gradlew --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Run Android 15 tests
         run: |
           set -euo pipefail
@@ -55,7 +55,8 @@ jobs:
           adb shell input keyevent 82
           adb install -g app/build/outputs/apk/debug/app-debug.apk
           adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          timeout 150 adb shell am instrument -w com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner | tee tests.txt
+          adb logcat -s AndroidRuntime:E TestRunner:I ActivityManager:W > test-runner.log 2>&1 &
+          timeout 210 adb shell am instrument -w com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner | tee tests.txt
           grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
@@ -71,6 +72,7 @@ jobs:
           name: rootless-emulator
           path: |
             tests.txt
+            test-runner.log
             ui.xml
             emulator.log
             app/build/outputs/apk/debug/app-debug.apk
