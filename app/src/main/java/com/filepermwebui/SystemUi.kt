@@ -149,7 +149,22 @@ internal data class SystemSurfacePalette(val menu: Color,val sheet: Color,val do
     }
 }
 
-internal val LocalSystemWindowBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+// Haze handles the bars in compatibility mode. Record a second layer only while
+// a sheet in a separate dialog window needs it, including its exit animation.
+internal class WindowBackdrop(val scene: Backdrop) {
+    private var panels by mutableIntStateOf(0)
+    val hasPanels get() = panels > 0
+
+    @Composable fun forPanel(): Backdrop {
+        DisposableEffect(this) {
+            panels++
+            onDispose { panels-- }
+        }
+        return scene
+    }
+}
+
+internal val LocalSystemWindowBackdrop = staticCompositionLocalOf<WindowBackdrop?> { null }
 internal val LocalSystemPanelBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
 
@@ -367,7 +382,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val close: ()->Unit = {
         if(!closing) { closing=true; scope.launch { shown=false; if(animate) delay(260); latestDismiss() } }
     }
-    val scene=LocalSystemWindowBackdrop.current.takeIf { LocalSystemMaterialEnabled.current }
+    val scene = if (LocalSystemMaterialEnabled.current) LocalSystemWindowBackdrop.current?.forPanel() else null
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         val window=(LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }

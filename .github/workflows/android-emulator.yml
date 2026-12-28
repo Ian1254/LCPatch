@@ -56,8 +56,10 @@ jobs:
           adb install -g app/build/outputs/apk/debug/app-debug.apk
           adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -s AndroidRuntime:E TestRunner:I ActivityManager:W > test-runner.log 2>&1 &
-          timeout 210 adb shell am instrument -w com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner | tee tests.txt
+          runner=com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner
+          timeout 210 adb shell am instrument -w -e captureNavigation true "$runner" | tee tests.txt
           grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
+          adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation.png
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
             sleep 4
@@ -66,12 +68,21 @@ jobs:
             grep -q 'package="com.lcpatch"' ui.xml
             grep -q 'Stellar' ui.xml
           done
+          # Repeat the real pager flow in dark mode with system animations disabled.
+          adb shell cmd uimode night yes
+          adb shell settings put global animator_duration_scale 0
+          adb shell wm size 375x760
+          timeout 90 adb shell am instrument -w -e captureNavigation true -e class 'com.lcpatch.NavigationGestureTest#glassSwipeClickAndBackStayInSync' "$runner" | tee dark-tests.txt
+          grep -Eq '^OK \(1 test\)' dark-tests.txt
+          adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation-dark.png
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: rootless-emulator
           path: |
             tests.txt
+            dark-tests.txt
+            navigation*.png
             test-runner.log
             ui.xml
             emulator.log

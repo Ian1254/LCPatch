@@ -1,11 +1,14 @@
 package com.lcpatch
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 
@@ -43,6 +46,10 @@ class NavigationGestureTest {
 
     @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
         ui.onNodeWithContentDescription("概觀").assertIsSelected()
+        if (InstrumentationRegistry.getArguments().getString("captureNavigation") == "true") {
+            val image = ui.onRoot().captureToImage().asAndroidBitmap()
+            File(activity.cacheDir, "navigation.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
         ui.onRoot().performTouchInput { swipeLeft() }
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
@@ -62,6 +69,11 @@ class NavigationGestureTest {
     }
 
     @Test fun compatibleFloatingBarSupportsClicks() = withNavigation("floating", blur = true, haze = true) {
+        tab("日誌").performClick()
+        ui.onNodeWithText("診斷與記錄說明").performClick()
+        ui.onNodeWithText("完成").assertIsDisplayed().performClick()
+        ui.mainClock.advanceTimeBy(320)
+        ui.onNodeWithText("完成").assertDoesNotExist()
         tab("設定").performClick()
         tab("設定").assertIsSelected()
         ui.onNodeWithText("運作模式").assertIsDisplayed()

@@ -72,6 +72,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.CubicBezierEasing
@@ -673,18 +674,16 @@ class MainActivity : ComponentActivity() {
         fun navigateBack() {
             applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateBack())
         }
-        // Commit a swipe only after settling. A new tab click cancels the previous
-        // observation, so a cancelled animation cannot undo a newer selection.
+        // Ignore the initial position when a tap starts a new transaction. Observe
+        // the page too: reduced motion can settle before a scrolling frame is seen.
         LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
-            var moving = false
-            snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
-                if (moving && !scrolling && page in topPages && pagerState.currentPageOffsetFraction == 0f) {
-                    val settled = topPages.getOrNull(pagerState.settledPage)
-                    if (settled != null && settled != page) {
-                        applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateTo(settled))
-                    }
+            snapshotFlow {
+                if (pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f) null
+                else topPages.getOrNull(pagerState.settledPage)
+            }.drop(1).collect { settled ->
+                if (settled != null && page in topPages && settled != page) {
+                    applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateTo(settled))
                 }
-                moving = scrolling
             }
         }
         fun startNativeApply(path: String, launch: Boolean = false) {
@@ -1264,10 +1263,10 @@ class MainActivity : ComponentActivity() {
             // Each branch must own its recording layer so they never write into
             // the same GraphicsLayer during a transition.
             val branchBarBackdrop = if (blurEnabled) rememberBarBackdrop() else null
-            val branchHazeState = rememberHazeState()
-            val activeHazeState = if (blurEnabled && (hazeRendererEnabled ||
-                (branchBarBackdrop == null && Build.VERSION.SDK_INT >= 31))) branchHazeState else null
-            val activeBarBackdrop = if (blurEnabled && !hazeRendererEnabled) branchBarBackdrop else null
+            val activeBarBackdrop = branchBarBackdrop.takeUnless { hazeRendererEnabled }
+            val activeHazeState = if (blurEnabled && activeBarBackdrop == null &&
+                (hazeRendererEnabled || Build.VERSION.SDK_INT >= 31)) rememberHazeState() else null
+            val windowBackdrop = remember(branchBarBackdrop) { branchBarBackdrop?.let(::WindowBackdrop) }
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
             val visibleTitle = pageTitle(visiblePage)
@@ -1284,8 +1283,8 @@ class MainActivity : ComponentActivity() {
                 else -> conversionScrollBehavior
             }
 
-            val activePanelBackdrop=if(blurEnabled) branchBarBackdrop else null
-            CompositionLocalProvider(LocalSystemWindowBackdrop provides activePanelBackdrop) {
+            val capture = activeBarBackdrop ?: branchBarBackdrop?.takeIf { windowBackdrop?.hasPanels == true }
+            CompositionLocalProvider(LocalSystemWindowBackdrop provides windowBackdrop) {
             SystemMaterialScope(blurEnabled) {
                 Scaffold(
                     containerColor = Color.Transparent,
@@ -1345,7 +1344,7 @@ class MainActivity : ComponentActivity() {
                                 if (activeHazeState != null) Modifier.hazeSource(activeHazeState) else Modifier
                             )
                             .then(
-                                if (activePanelBackdrop != null) Modifier.layerBackdrop(activePanelBackdrop) else Modifier
+                                if (capture != null) Modifier.layerBackdrop(capture) else Modifier
                             )
                             .background(MiuixTheme.colorScheme.surface)
                     ) {

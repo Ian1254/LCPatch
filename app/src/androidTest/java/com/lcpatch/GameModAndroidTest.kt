@@ -122,16 +122,17 @@ class GameModAndroidTest {
             node("運作模式")
             // The previous fourth tab must be gone before the next action.
             val tabs = mutableSetOf<String>()
-            fun collect(n: AccessibilityNodeInfo, clickableParent: Boolean = false) {
+            fun collect(n: AccessibilityNodeInfo, tabParent: Boolean = false) {
                 if (!n.refresh()) return
-                val actionable = n.isClickable || clickableParent
-                if (actionable) {
+                // Android may omit ACTION_CLICK for the already selected Role.Tab.
+                val tabCandidate = n.isSelected || n.isClickable || tabParent
+                if (tabCandidate) {
                     for (value in listOfNotNull(n.contentDescription, n.text)) {
                         value.lines().map { it.substringBefore(',').trim() }
                             .filterTo(tabs) { it in listOf("概觀", "模組", "日誌", "設定") }
                     }
                 }
-                for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, actionable) }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, tabCandidate) }
             }
             val deadline = SystemClock.elapsedRealtime() + 5000
             do {

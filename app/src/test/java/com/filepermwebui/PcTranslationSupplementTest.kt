@@ -463,7 +463,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
             repeat(8) { i -> SystemCard(insideMargin=PaddingValues(20.dp)) { Text("背景內容 ${i+1} · 載入與套用狀態",fontSize=20.sp) } }
         }
         TopLevelProgressiveBar(scene,pageTitles=listOf("設定"),pagePosition=0f)
-        CompositionLocalProvider(LocalSystemPanelBackdrop provides scene, LocalSystemWindowBackdrop provides scene) {
+        CompositionLocalProvider(LocalSystemPanelBackdrop provides scene) {
             SystemCard(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(top=72.dp,end=12.dp).width(260.dp)) {
                 SystemDropdownPreference("深淺模式",listOf("跟隨系統","淺色","深色"),2,{})
             }
