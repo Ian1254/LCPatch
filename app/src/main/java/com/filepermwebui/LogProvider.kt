@@ -38,7 +38,7 @@ internal fun readLogEvents(file: File): List<JSONObject> {
 
 class LogProvider : ContentProvider() {
     companion object {
-        const val AUTHORITY = "com.lcpatch.logs"
+        const val AUTHORITY = "${BuildConfig.APPLICATION_ID}.logs"
         const val GAME = "com.ProjectMoon.LimbusCompany"
         private const val MAX_ENTRIES = 500
         private const val TRIM_EVERY_APPENDS = 32

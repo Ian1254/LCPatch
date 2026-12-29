@@ -321,7 +321,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
             Scaffold(containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = { TopLevelProgressiveBar(backdrop, pageTitles = listOf("LCPatch", "日誌", "設定"),
-                    pagePosition = page.toFloat(), collapseFraction = collapse,actions={if(page==1) SystemLogOverflow(false,{},{},{})}) },
+                    pagePosition = page.toFloat(), collapseFraction = collapse,actions={if(page==1) LogMenuButton(top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor(),false,false,{})}) },
                 bottomBar = { SystemBottomNavigation(page, listOf("概觀", "日誌", "設定"),
                     listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings),
                     floating, backdrop = backdrop, onSelected = {}) }

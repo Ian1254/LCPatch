@@ -45,7 +45,7 @@ class NavigationGestureTest {
     }
 
     @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
-        ui.onNodeWithContentDescription("概觀").assertIsSelected()
+        tab("概觀").assertIsSelected()
         if (InstrumentationRegistry.getArguments().getString("captureNavigation") == "true") {
             val image = ui.onRoot().captureToImage().asAndroidBitmap()
             File(activity.cacheDir, "navigation.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -60,6 +60,46 @@ class NavigationGestureTest {
         ui.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
         tab("概觀").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsNotDisplayed()
+    }
+
+    @Test fun backDuringOverviewSwipeCancelsPaging() = withNavigation("floating", blur = true) { activity ->
+        tab("概觀").assertIsSelected()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onRoot().performTouchInput {
+                down(percentOffset(.85f, .5f))
+                moveTo(percentOffset(.55f, .5f), 80)
+                moveTo(percentOffset(.2f, .5f), 80)
+            }
+            ui.mainClock.advanceTimeBy(64)
+            ui.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+            ui.mainClock.advanceTimeBy(32)
+            ui.onRoot().performTouchInput { up() }
+        } finally { ui.mainClock.autoAdvance = true }
+        tab("概觀").assertIsSelected()
+        ui.onNodeWithText("診斷與記錄說明").assertIsNotDisplayed()
+    }
+
+    @Test fun submenuBackAndClearCancellationPreserveLogsPage() = withNavigation("floating", blur = true) { activity ->
+        tab("日誌").performClick()
+        ui.onNodeWithContentDescription("更多日誌操作").performClick()
+        ui.onNodeWithText("匯出診斷文件").performClick()
+        ui.onNodeWithText("分享診斷文件").assertIsDisplayed()
+        ui.onNodeWithText("儲存診斷文件").assertIsDisplayed()
+        ui.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("分享診斷文件").assertDoesNotExist()
+        ui.onNodeWithText("清除日誌").assertIsDisplayed().performClick()
+        ui.onNodeWithText("取消").performClick()
+        ui.onNodeWithText("確認清除").assertDoesNotExist()
+        tab("日誌").assertIsSelected()
+    }
+
+    @Test fun packDropdownAndInnerPageBackReturnToOverview() = withNavigation("floating", blur = true) {
+        ui.onNodeWithText("選擇漢化包").performClick()
+        ui.waitUntil(6000) { ui.onAllNodesWithText("下載漢化").fetchSemanticsNodes().size >= 2 }
+        ui.onAllNodesWithText("下載漢化").onLast().performClick()
+        ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
+        tab("概觀").assertIsSelected()
     }
 
     @Test fun standardWithoutBlurSupportsSwipes() = withNavigation("standard", blur = false) {

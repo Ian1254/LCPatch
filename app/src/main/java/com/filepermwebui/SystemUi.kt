@@ -2,8 +2,17 @@ package com.lcpatch
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.GameConsole
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.window.WindowDialog
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
@@ -22,10 +31,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
@@ -60,8 +65,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import top.yukonga.miuix.kmp.basic.CardColors
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -114,6 +117,9 @@ internal object AppSymbols {
     val Logs by lazy { MiuixIcons.Symbol.Document.toImageVector() }
     val Settings by lazy { MiuixIcons.Symbol.Settings.toImageVector() }
     val Back by lazy { MiuixIcons.Symbol.Back.toImageVector() }
+    val More by lazy { MiuixIcons.Symbol.More.toImageVector() }
+    val Mods by lazy { MiuixIcons.Symbol.GameConsole.toImageVector() }
+    val Delete by lazy { MiuixIcons.Symbol.Delete.toImageVector() }
 }
 
 internal enum class SystemUiStyle(val id: String, val label: String) {
@@ -149,22 +155,6 @@ internal data class SystemSurfacePalette(val menu: Color,val sheet: Color,val do
     }
 }
 
-// Haze handles the bars in compatibility mode. Record a second layer only while
-// a sheet in a separate dialog window needs it, including its exit animation.
-internal class WindowBackdrop(val scene: Backdrop) {
-    private var panels by mutableIntStateOf(0)
-    val hasPanels get() = panels > 0
-
-    @Composable fun forPanel(): Backdrop {
-        DisposableEffect(this) {
-            panels++
-            onDispose { panels-- }
-        }
-        return scene
-    }
-}
-
-internal val LocalSystemWindowBackdrop = staticCompositionLocalOf<WindowBackdrop?> { null }
 internal val LocalSystemPanelBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
 
@@ -193,7 +183,7 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
     val radius=if(cornerRadius==Dp.Unspecified) CardDefaults.CornerRadius else cornerRadius
     CompositionLocalProvider(LocalCardInset provides insideMargin.calculateLeftPadding(LayoutDirection.Ltr), LocalGrouped provides true,
         LocalContentColor provides colors.contentColor) {
-        MiuixCard(modifier.fillMaxWidth().clip(RoundedCornerShape(radius)), cornerRadius=radius,
+        MiuixCard(modifier.fillMaxWidth(), cornerRadius=radius,
             insideMargin=insideMargin,colors=colors,content=content)
     }
 }
@@ -208,16 +198,25 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
     }
 }
 
-/** Released v1.2.2 secondary header components and layout. */
 @Composable internal fun SystemInnerTopBar(title: String,onBack: ()->Unit,showBack: Boolean=true,
-    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior? = null, actions: @Composable RowScope.() -> Unit = {}) {
-    top.yukonga.miuix.kmp.basic.SmallTopAppBar(title=title,color=Color.Transparent, actions=actions,
-        scrollBehavior=scrollBehavior?:top.yukonga.miuix.kmp.basic.MiuixScrollBehavior(),
-        navigationIcon={
-            if(showBack) top.yukonga.miuix.kmp.basic.IconButton(onClick=onBack) {
-                Icon(AppSymbols.Back,contentDescription="返回")
-            }
-        })
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior? = null, scrolled: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {}) {
+    val chrome = LocalPageChrome.current
+    if (chrome?.glass != null) {
+        GlassTopAppBar(title = title, isContentScrolled = scrolled, expandable = false,
+            progressiveBlur = true, backdrop = chrome.glass, scrollBehavior = scrollBehavior,
+            buttonSize = 48.dp, actions = actions, navigationIcon = {
+                if (showBack) GlassIconButton(onClick = onBack) { Icon(AppSymbols.Back, "返回") }
+            })
+    } else {
+        TintedBar(null, hazeState = chrome?.haze) {
+            top.yukonga.miuix.kmp.basic.SmallTopAppBar(title=title,color=Color.Transparent, actions=actions,
+                scrollBehavior=scrollBehavior?:top.yukonga.miuix.kmp.basic.MiuixScrollBehavior(),
+                navigationIcon={
+                    if(showBack) top.yukonga.miuix.kmp.basic.IconButton(onClick=onBack) { Icon(AppSymbols.Back,"返回") }
+                })
+        }
+    }
 }
 
 @Composable internal fun SystemSectionLabel(text: String) {
@@ -355,51 +354,45 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
 }
 
 @Composable internal fun SystemTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val actionInk=systemSurfacePalette().actionInk
-    val source=remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val highlight = MiuixTheme.colorScheme.primary
-    val opacity by animateFloatAsState(if (pressed) .10f else 0f,
-        if (pressed || !enabled) snap() else tween(120), label = "action release")
-    Box(modifier.heightIn(min=48.dp).widthIn(min=48.dp).clip(RoundedCornerShape(8.dp))
-        .drawBehind { if (enabled && opacity > 0f) drawRect(highlight, alpha = opacity) }
-        .clickable(interactionSource=source,indication=null,enabled=enabled,role=Role.Button,onClick=onClick)
-        .padding(horizontal=16.dp,vertical=12.dp),Alignment.Center) {
-        Text(text,fontSize=16.sp,lineHeight=24.sp,color=actionInk.copy(alpha=if(enabled) 1f else .38f))
-    }
+    val ink = systemSurfacePalette().actionInk
+    MiuixTextButton(text, onClick, modifier, enabled, cornerRadius = 8.dp, minWidth = 48.dp, minHeight = 48.dp,
+        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(Color.Transparent, Color.Transparent, ink, ink.copy(alpha = .38f)))
 }
 
 private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 @Composable internal fun SystemModal(title: String, onDismiss: () -> Unit, alert: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
-    val scope=rememberCoroutineScope()
-    var shown by remember { mutableStateOf(false) }
-    var closing by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(true) }
     val latestDismiss by rememberUpdatedState(onDismiss)
-    val animate=android.animation.ValueAnimator.areAnimatorsEnabled()
-    LaunchedEffect(Unit) { shown=true }
-    val close: ()->Unit = {
-        if(!closing) { closing=true; scope.launch { shown=false; if(animate) delay(260); latestDismiss() } }
-    }
-    val scene = if (LocalSystemMaterialEnabled.current) LocalSystemWindowBackdrop.current?.forPanel() else null
-    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
-        val window=(LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect { window?.setDimAmount(0f) }
-        val dim by animateFloatAsState(
-            if (shown) { if (LocalSystemUiDark.current) .50f else .32f } else 0f,
-            tween(if (animate) 240 else 0), label = "sheet-scrim"
-        )
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=dim))
-            .clickable(indication=null,interactionSource=remember { MutableInteractionSource() },onClick=close)) {
-            AnimatedVisibility(shown,Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding(),
-                enter=fadeIn(tween(if(animate) 200 else 0))+slideInVertically(tween(if(animate) 250 else 0)) { it/3 },
-                exit=slideOutVertically(tween(if(animate) 240 else 0)) { it }) {
-                CompositionLocalProvider(LocalSystemPanelBackdrop provides scene, LocalSystemModalClose provides close) {
-                    SystemSheetSurface(title,Modifier.padding(12.dp),alert,content=content)
-                }
-            }
+    val chrome = LocalPageChrome.current
+    val close = remember { { shown = false } }
+    val finished = remember { { if (!shown) latestDismiss() } }
+    val body: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalSystemModalClose provides close) {
+            Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .78f)
+                .verticalScroll(rememberScrollState()), content = content)
         }
+    }
+    val inset = DpSize(0.dp, 16.dp)
+    when {
+        alert || chrome == null -> WindowDialog(show = shown, title = title, insideMargin = inset,
+            onDismissRequest = close, onDismissFinished = finished, content = body)
+        chrome.glass != null -> GlassBottomSheet(show = shown, title = title, backdrop = chrome.glass,
+            insideMargin = inset, onDismissRequest = close, onDismissFinished = finished) { body() }
+        chrome.haze != null -> {
+            val style = remember { HazeBlurStyle { blurRadius(24.dp) } }
+            val tint = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = .88f)
+            OverlayBottomSheet(show = shown, title = title, insideMargin = inset,
+                onDismissRequest = close, onDismissFinished = finished, content = body,
+                surface = {
+                    Modifier.clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
+                        .hazeBlur(input = HazeInput.Sources(chrome.haze), style = style).background(tint)
+                })
+        }
+        else -> OverlayBottomSheet(show = shown, title = title, insideMargin = inset,
+            onDismissRequest = close, onDismissFinished = finished, content = body)
     }
 }
 
@@ -508,15 +501,18 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     }
 }
 
-/** Released v1.2.2 uses Miuix's overlay dropdown, including its value placement. */
 @Composable internal fun SystemDropdownPreference(title: String, items: List<String>, selectedIndex: Int,
     onSelectedIndexChange: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, summary: String? = null, last: Boolean = false) {
     val divider=MiuixTheme.colorScheme.dividerLine
     val grouped=LocalGrouped.current
     val inset=(16.dp-LocalCardInset.current).coerceAtLeast(0.dp)
-    MiuixDropdownPreference(title=title,items=items,selectedIndex=selectedIndex,modifier=modifier.drawBehind {
-            if(grouped && !last) drawLine(divider,Offset(inset.toPx(),size.height-.5f),Offset(size.width-inset.toPx(),size.height-.5f),.5.dp.toPx())
-        },
+    val row = modifier.drawBehind {
+        if(grouped && !last) drawLine(divider,Offset(inset.toPx(),size.height-.5f),Offset(size.width-inset.toPx(),size.height-.5f),.5.dp.toPx())
+    }
+    val scene = LocalPageChrome.current?.glass
+    if (scene != null) GlassDropdownPreference(onSelectedIndexChange, items, selectedIndex, title, scene,
+        modifier = row, enabled = enabled, summary = summary)
+    else MiuixDropdownPreference(title=title,items=items,selectedIndex=selectedIndex,modifier=row,
         enabled=enabled,summary=summary,onSelectedIndexChange=onSelectedIndexChange)
 }
 
@@ -688,32 +684,6 @@ internal fun preferenceGlyph(title: String): SystemGlyph? = when {
     else -> null
 }
 
-@Composable internal fun SystemLogOverflow(busy: Boolean,share: ()->Unit,save: ()->Unit,clear: ()->Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val view=LocalView.current
-    val ink=MiuixTheme.colorScheme.onSurface
-    Box {
-        Box(Modifier.size(48.dp).clip(CircleShape).alpha(if(busy) .4f else 1f)
-            .semantics { contentDescription=if(busy) "正在收集診斷" else "更多日誌操作";stateDescription=if(expanded) "已展開" else "已收合" }
-            .clickable(enabled=!busy,role=Role.Button) {
-                view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
-                expanded=true
-            },Alignment.Center) {
-            Box(Modifier.size(24.dp).drawBehind {
-                repeat(3) { i -> drawCircle(ink,1.6.dp.toPx(),Offset(size.width/2, (5f+i*7f)*density)) }
-            })
-        }
-        top.yukonga.miuix.kmp.overlay.OverlayListPopup(show=expanded,
-            alignment=top.yukonga.miuix.kmp.basic.PopupPositionProvider.Align.TopEnd,
-            onDismissRequest={expanded=false},renderInRootScaffold=true) {
-            SystemLogMenuItems(busy) {index ->
-                expanded=false
-                when(index) {0->share();1->save();else->clear()}
-            }
-        }
-    }
-}
-
 @Composable internal fun SystemLogMenuItems(busy: Boolean,onSelected: (Int)->Unit) {
     top.yukonga.miuix.kmp.basic.ListPopupColumn {
         listOf("分享診斷文件","儲存診斷文件","清除日誌").forEachIndexed {i,label ->
@@ -812,7 +782,7 @@ internal data class OverviewUiState(
 @Composable internal fun SystemTranslationPanel(state: OverviewUiState, onEnabled: (Boolean) -> Unit,
     onLaunch: () -> Unit, onDownload: () -> Unit, workProgress: ApplyProgress? = null, selectedPack: DownloadedTranslation? = null,
     onChoosePack: (() -> Unit)? = null,
-    hasPackUpdate: Boolean = false, packMenu: @Composable () -> Unit = {},
+    hasPackUpdate: Boolean = false, packMenu: @Composable BoxScope.() -> Unit = {},
     downloadedUpdate: DownloadedTranslation? = null, onApplyUpdate: (DownloadedTranslation) -> Unit = {}) {
     val selected = state.name != "尚未選擇"
     SystemCard {
@@ -868,14 +838,16 @@ internal data class OverviewUiState(
     }
 }
 
-@Composable internal fun SystemPackMenu(open: Boolean, packs: List<DownloadedTranslation>, loading: Boolean,
+@Composable internal fun BoxScope.SystemPackMenu(open: Boolean, packs: List<DownloadedTranslation>, loading: Boolean,
     activePath: String?, activeName: String, activeVersion: String?,
     onDismiss: () -> Unit, onDownload: () -> Unit, onApply: (DownloadedTranslation) -> Unit) {
-    top.yukonga.miuix.kmp.overlay.OverlayListPopup(show = open,
-        alignment = top.yukonga.miuix.kmp.basic.PopupPositionProvider.Align.Start,
-        onDismissRequest = onDismiss, renderInRootScaffold = true) {
-        SystemPackMenuItems(packs, loading, activePath, activeName, activeVersion,
-            onDownload = { onDismiss(); onDownload() }, onApply = { onDismiss(); onApply(it) })
+    PageDropdown(open, onDismiss) {
+        DropdownEntry(when {
+            loading -> listOf(DropdownItem("正在讀取漢化包…", enabled = false))
+            packs.isEmpty() -> listOf(DropdownItem("下載漢化", onClick = onDownload))
+            else -> packs.map { pack -> DropdownItem(pack.name, summary = pack.version,
+                selected = isCurrentPack(pack, activePath, activeName, activeVersion), onClick = { onApply(pack) }) }
+        })
     }
 }
 
@@ -1159,7 +1131,7 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
 
 @Composable internal fun SystemDeletePackIcon(enabled: Boolean,onClick: ()->Unit) {
     Box(Modifier.size(48.dp).alpha(if(enabled) 1f else .4f).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onClick).semantics {contentDescription="刪除漢化包"},contentAlignment=Alignment.Center) {
-        top.yukonga.miuix.kmp.basic.Icon(Icons.Default.Delete,"刪除漢化包",Modifier.size(24.dp),
+        top.yukonga.miuix.kmp.basic.Icon(AppSymbols.Delete,"刪除漢化包",Modifier.size(24.dp),
             tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)
     }
 }
@@ -1170,7 +1142,7 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
         if(selecting) SystemTextButton(if(allSelected) "取消全選" else "全選",selectAll,enabled=!busy && hasPacks)
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled=!busy && if(selecting) hasSelection else hasPacks,role=Role.Button,
             onClick=if(selecting) confirm else enter).semantics {contentDescription=if(selecting) "刪除已選漢化包" else "批量刪除漢化包"},Alignment.Center) {
-            Icon(Icons.Default.Delete,null,Modifier.size(24.dp),tint=MiuixTheme.colorScheme.onSurface.copy(alpha=if(busy || !hasPacks || selecting && !hasSelection) .38f else 1f))
+            Icon(AppSymbols.Delete,null,Modifier.size(24.dp),tint=MiuixTheme.colorScheme.onSurface.copy(alpha=if(busy || !hasPacks || selecting && !hasSelection) .38f else 1f))
         }
     }
 }
@@ -1245,14 +1217,11 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
                         drawPath(path,ink,style=androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx(),cap=StrokeCap.Round))
                     })
                 }
-                top.yukonga.miuix.kmp.overlay.OverlayListPopup(show=open,onDismissRequest={open=false},renderInRootScaffold=true) {
-                    top.yukonga.miuix.kmp.basic.ListPopupColumn {
-                        listOf("正式版","測試版").forEachIndexed {index,label ->
-                            top.yukonga.miuix.kmp.basic.DropdownImpl(text=label,optionSize=2,isSelected=(channel=="beta")== (index==1),index=index,
-                                dropdownColors=top.yukonga.miuix.kmp.basic.DropdownDefaults.dropdownColors(),enabled=enabled,dialogMode=false,
-                                onSelectedIndexChange={open=false;onChannel(if(it==1) "beta" else "stable")})
-                        }
-                    }
+                PageDropdown(open, { open = false }) {
+                    DropdownEntry(listOf(
+                        DropdownItem("正式版", enabled = enabled, selected = channel != "beta", onClick = { onChannel("stable") }),
+                        DropdownItem("測試版", enabled = enabled, selected = channel == "beta", onClick = { onChannel("beta") })
+                    ))
                 }
             }
         }

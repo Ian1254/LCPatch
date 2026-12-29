@@ -127,6 +127,8 @@ import com.lcpatch.SystemDropdownPreference as OverlayDropdownPreference
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -336,10 +338,7 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
             if (pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
-                pagerState.animateScrollToPage(
-                    page = topNavigationTarget,
-                    animationSpec = tween(440, easing = PageTransitionEasing)
-                )
+                pagerState.springAnimateToPage(topNavigationTarget)
             }
         }
         LaunchedEffect(refreshingLogs) {
@@ -843,7 +842,7 @@ class MainActivity : ComponentActivity() {
         }
         fun installDownloadedUpdate() {
             val apk = downloadedUpdate ?: return
-            val uri = FileProvider.getUriForFile(this, "com.lcpatch.files", apk)
+            val uri = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.files", apk)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -939,8 +938,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        BackHandler(enabled = page != OVERVIEW && (page != ONBOARDING || onboardingDone)) {
-            if(page==DOWNLOADED && packDeleteMode) {packDeleteMode=false;packDeleteSelection=arrayListOf()} else navigateBack()
+        val leavingOverview = page == OVERVIEW && pagerState.isScrollInProgress
+        BackHandler(enabled = leavingOverview || (page != OVERVIEW && (page != ONBOARDING || onboardingDone))) {
+            when {
+                leavingOverview -> topNavigationTransaction++
+                page == DOWNLOADED && packDeleteMode -> { packDeleteMode = false; packDeleteSelection = arrayListOf() }
+                else -> navigateBack()
+            }
         }
 
         if(confirmPackDelete) SystemConfirmDialog("刪除漢化包", "確定刪除已選的 ${packDeleteSelection.size} 個漢化包？只移除下載內容，不影響遊戲內漢化。", "刪除",
@@ -1262,11 +1266,10 @@ class MainActivity : ComponentActivity() {
             // AnimatedContent keeps outgoing and incoming branches alive together.
             // Each branch must own its recording layer so they never write into
             // the same GraphicsLayer during a transition.
-            val branchBarBackdrop = if (blurEnabled) rememberBarBackdrop() else null
-            val activeBarBackdrop = branchBarBackdrop.takeUnless { hazeRendererEnabled }
+            val activeBarBackdrop = if (blurEnabled && !hazeRendererEnabled) rememberBarBackdrop() else null
             val activeHazeState = if (blurEnabled && activeBarBackdrop == null &&
                 (hazeRendererEnabled || Build.VERSION.SDK_INT >= 31)) rememberHazeState() else null
-            val windowBackdrop = remember(branchBarBackdrop) { branchBarBackdrop?.let(::WindowBackdrop) }
+            val chrome = remember(activeBarBackdrop, activeHazeState) { PageChrome(activeBarBackdrop, activeHazeState) }
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
             val visibleTitle = pageTitle(visiblePage)
@@ -1283,8 +1286,9 @@ class MainActivity : ComponentActivity() {
                 else -> conversionScrollBehavior
             }
 
-            val capture = activeBarBackdrop ?: branchBarBackdrop?.takeIf { windowBackdrop?.hasPanels == true }
-            CompositionLocalProvider(LocalSystemWindowBackdrop provides windowBackdrop) {
+            val logAnchor = rememberGlassPopupAnchor()
+            var logMenu by remember(page) { mutableStateOf(false) }
+            CompositionLocalProvider(LocalPageChrome provides chrome) {
             SystemMaterialScope(blurEnabled) {
                 Scaffold(
                     containerColor = Color.Transparent,
@@ -1297,20 +1301,17 @@ class MainActivity : ComponentActivity() {
                             TopLevelProgressiveBar(backdrop = activeBarBackdrop, hazeState = activeHazeState,
                                 pageTitles = topPages.map { if (it == OVERVIEW) "LCPatch" else pageTitle(it) }, pagePosition = pagePosition,
                                 collapseFraction = collapse,
-                                actions={ if(page==LOGS) SystemLogOverflow(diagnosticBusy,{exportDiagnostic(true)},{exportDiagnostic(false)},
-                                    {if(!diagnosticBusy) showClearLogDialog=true}) })
+                                actions={ if(page==LOGS) LogMenuButton(logAnchor, diagnosticBusy, logMenu) { logMenu = true } })
                         } else {
-                            TintedBar(activeBarBackdrop, hazeState = activeHazeState) {
                                 SystemInnerTopBar(if(visiblePage==DOWNLOADED && packDeleteMode) "${packDeleteSelection.size} 項" else visibleTitle,
                                     {if(visiblePage==DOWNLOADED && packDeleteMode) {packDeleteMode=false;packDeleteSelection=arrayListOf()} else navigateBack()},
-                                    visiblePage!=ONBOARDING||onboardingDone,visibleScrollBehavior) {
+                                    visiblePage!=ONBOARDING||onboardingDone,visibleScrollBehavior, scrolled = pageListState.canScrollBackward) {
                                     if(visiblePage==DOWNLOADED) SystemPackDeleteActions(packDeleteMode,applying || installingEntryKey!=null,
                                         downloadedPacks.isNotEmpty(),packDeleteSelection.isNotEmpty(),packDeleteSelection.size==downloadedPacks.size,
                                         {packDeleteMode=true},
                                         {packDeleteSelection=ArrayList(if(packDeleteSelection.size==downloadedPacks.size) emptyList() else downloadedPacks.map {it.path})},
                                         {confirmPackDelete=true})
                                 }
-                            }
                         }
                     },
                     bottomBar = {
@@ -1322,7 +1323,7 @@ class MainActivity : ComponentActivity() {
                                         labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
                                         icons = topPages.map { when (it) {
                                             OVERVIEW -> AppSymbols.Home
-                                            GAME_MODS -> SystemGlyph.Mods.vector()
+                                            GAME_MODS -> AppSymbols.Mods
                                             LOGS -> AppSymbols.Logs
                                             else -> AppSymbols.Settings
                                         } },
@@ -1344,7 +1345,7 @@ class MainActivity : ComponentActivity() {
                                 if (activeHazeState != null) Modifier.hazeSource(activeHazeState) else Modifier
                             )
                             .then(
-                                if (capture != null) Modifier.layerBackdrop(capture) else Modifier
+                                if (activeBarBackdrop != null) Modifier.layerBackdrop(activeBarBackdrop) else Modifier
                             )
                             .background(MiuixTheme.colorScheme.surface)
                     ) {
@@ -1367,6 +1368,10 @@ class MainActivity : ComponentActivity() {
                             renderPage(animatedShell, padding)
                         }
                     }
+                }
+                if (topLevelScreen && page == LOGS) {
+                    LogMenu(logAnchor, logMenu, diagnosticBusy, { logMenu = false },
+                        { exportDiagnostic(true) }, { exportDiagnostic(false) }, { showClearLogDialog = true })
                 }
             }
             }
@@ -1412,7 +1417,7 @@ class MainActivity : ComponentActivity() {
         onDownload: () -> Unit, onDownloaded: () -> Unit, onLaunch: () -> Unit, loadReady: Boolean, workProgress: ApplyProgress?,
         onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
         hasPackUpdate: Boolean, downloadedUpdate: DownloadedTranslation?, onApplyUpdate: (DownloadedTranslation) -> Unit,
-        packMenu: @Composable () -> Unit
+        packMenu: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
     ) {
         val state = OverviewUiState(activeName, activeScript, targetLanguage.label, translationEnabled,
             rootMode, game.installed, game.version, busy, scopeStatus, rootStatus, loadStatus,

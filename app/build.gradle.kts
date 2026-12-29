@@ -38,6 +38,7 @@ android {
 
     defaultConfig {
         applicationId = "com.lcpatch"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 28
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -72,6 +73,12 @@ android {
         resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     }
     buildTypes {
+        debug {
+            if (providers.gradleProperty("preview").orNull.toBoolean()) {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "LCPatch Preview"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -99,7 +106,7 @@ dependencies {
     implementation(composeBom)
     androidTestImplementation(composeBom)
     screenshotTestImplementation(composeBom)
-    val miuix = "0.9.5-rc06"
+    val miuix = "0.9.5-rc07"
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")
     implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:$miuix")

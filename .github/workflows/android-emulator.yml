@@ -27,6 +27,7 @@ jobs:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v6
       - name: Build test APKs
+        id: debug
         run: |
           sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0'
           ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
@@ -87,4 +88,19 @@ jobs:
             ui.xml
             emulator.log
             app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+      - name: Build side-by-side preview APK
+        id: preview
+        if: ${{ !cancelled() && steps.debug.outcome == 'success' }}
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Ppreview=true :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test "$(apkanalyzer manifest application-id "$apk")" = com.lcpatch.preview
+          cp "$apk" LCPatch-preview.apk
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        with:
+          name: rootless-preview
+          path: LCPatch-preview.apk
+          if-no-files-found: error
           retention-days: 7
