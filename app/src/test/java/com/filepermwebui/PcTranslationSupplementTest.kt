@@ -344,7 +344,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
                                 LogEvent("2026-11-13T17:36:03.271Z", "ERROR", "translation.install_failed", "無法處理漢化內容，請分享診斷文件查看完整原因。", ""),
                                 LogEvent("2026-11-13T17:36:03.264Z", "INFO", "download.completed", "漢化資源已下載完成", ""),
                                 LogEvent("2026-11-12T17:35:03.264Z", "INFO", "translation.textasset.index", "已建立內建文字資源索引", "")
-                            ).let { events -> logPage(events, emptyList()) {} }
+                            ).let { events -> logPage(events, listOf(groupLogEventsByDate(events,java.time.ZoneId.systemDefault()).first().label)) {} }
                         }
                         else -> {
                             item { SystemSectionLabel("運作環境") }
@@ -436,17 +436,19 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
     }
 }
 
-@PreviewTest @Preview(name="AboutLight",widthDp=393,heightDp=1160)
-@Composable fun AboutLight() = AboutFixture("light", true)
+@PreviewTest @Preview(name="AboutLight",widthDp=393,heightDp=852)
+@Composable fun AboutLight() = AboutFixture("light")
 
-@PreviewTest @Preview(name="AboutDarkLarge",widthDp=320,heightDp=1500,fontScale=1.5f)
-@Composable fun AboutDarkLarge() = AboutFixture("dark", false)
+@PreviewTest @Preview(name="AboutDarkLarge",widthDp=320,heightDp=1024,fontScale=1.5f)
+@Composable fun AboutDarkLarge() = AboutFixture("dark")
 
-@Composable private fun AboutFixture(mode: String, root: Boolean) = SystemUiTheme(SystemUiStyle.HyperOS4, mode) {
+@Composable private fun AboutFixture(mode: String) = SystemUiTheme(SystemUiStyle.HyperOS4, mode) {
+    val state = rememberLazyListState()
     SystemCanvas {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(PageGap), verticalArrangement = Arrangement.spacedBy(PageGap)) {
-            item { SystemInnerTopBar("關於", {}) }
-            aboutContent("1.119.0 (123)", root)
+        LazyColumn(Modifier.fillMaxSize().then(aboutBackground(state)), state = state,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            aboutContent(state, "1.0", false) {}
         }
     }
 }

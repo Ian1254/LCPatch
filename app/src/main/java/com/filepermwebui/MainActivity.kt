@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -991,7 +990,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().nestedScroll(visibleScrollBehavior.nestedScrollConnection)
             }
             val hyper = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState) else Modifier)) {
                 key(visiblePage) {
                     val listContent: @Composable () -> Unit = { LazyColumn(
                         state = visibleListState,
@@ -1141,7 +1140,10 @@ class MainActivity : ComponentActivity() {
                             LOGS -> logPage(events, expandedDays) { day ->
                                 expandedDays = ArrayList(expandedDays).apply { if (!remove(day)) add(day) }
                             }
-                            ABOUT -> aboutContent(game.version, rootMode)
+                            ABOUT -> aboutContent(aboutListState, game.version, rootMode) {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ian1254/LCPatch"))) }
+                                    .onFailure { taskState.error("無法開啟 GitHub，請確認已安裝瀏覽器") }
+                            }
                             UPDATE -> updatePage(
                                 updateChannel = updateChannel,
                                 onUpdateChannel = { value ->
@@ -1273,7 +1275,8 @@ class MainActivity : ComponentActivity() {
             val chrome = remember(activeBarBackdrop, activeHazeState) { PageChrome(activeBarBackdrop, activeHazeState) }
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
-            val visibleTitle = pageTitle(visiblePage)
+            val showAboutTitle by remember(aboutListState) { derivedStateOf { aboutListState.aboutProgress() >= .55f } }
+            val visibleTitle = if (visiblePage == ABOUT && !showAboutTitle) "" else pageTitle(visiblePage)
             val visibleScrollBehavior = when (visiblePage) {
                 OVERVIEW -> overviewScrollBehavior
                 SETTINGS -> settingsScrollBehavior
@@ -1479,12 +1482,11 @@ class MainActivity : ComponentActivity() {
                 }
                 ArrowPreference(modifier = PreferenceItemModifier, title = "應用程式更新", summary = "更新渠道與檢查更新", onClick = onUpdate)
                 var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
-                val supported = LimbusPresence.supported
-                val installed = remember(resumeRevision) { supported && LimbusPresence.installed(this@MainActivity) }
+                val availability = remember(resumeRevision) { DiscordEndpoint.availability(this@MainActivity) }
                 val status by LimbusPresence.status.collectAsState()
                 SwitchPreference("Discord 豐富狀態",
-                    summary = presenceSummary(supported, installed, sharing, status),
-                    enabled = installed || sharing, checked = sharing, onCheckedChange = { enabled ->
+                    summary = presenceSummary(availability, sharing, status),
+                    enabled = availability == DiscordAvailability.AVAILABLE || sharing, checked = sharing, onCheckedChange = { enabled ->
                         appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
                         sharing = enabled
                         if (!enabled) LimbusPresence.stop(this@MainActivity)
@@ -1599,8 +1601,6 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun SectionLabel(text: String) = SystemSectionLabel(text)
-
-    @Composable private fun LogCard(event: LogEvent) = SystemLogEntry(event)
 
     private fun gameInfo(): GameInfo = try {
         val value = packageManager.getPackageInfo(LogProvider.GAME, 0)

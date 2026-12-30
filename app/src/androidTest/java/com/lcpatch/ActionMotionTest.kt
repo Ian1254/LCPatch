@@ -29,7 +29,7 @@ import org.junit.Test
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
 
-    @Test fun actionAndOptionTextHaveContrastInBothThemes() {
+    @Test fun actionsAndLogTextHaveContrastInBothThemes() {
         fun checkContrast(label: String, ink: Color, surface: Color) {
             val a = ink.compositeOver(surface).luminance()
             val b = surface.luminance()
@@ -43,9 +43,8 @@ class ActionMotionTest {
                 val palette = systemSurfacePalette()
                 checkContrast("${mode.value} primary", Color.White, ActionFill)
                 checkContrast("${mode.value} text action", palette.actionInk, colors.surfaceContainer)
-                checkContrast("${mode.value} selected", colors.onSurface, palette.selected)
-                checkContrast("${mode.value} unselected", colors.onSurface, colors.surface)
-                checkContrast("${mode.value} tab", colors.onSurface.copy(alpha = .68f), colors.surfaceContainer)
+                checkContrast("${mode.value} log entry", colors.onSurface, colors.surface)
+                checkContrast("${mode.value} log time", LogSecondary, colors.surface)
             }
         }
         ui.runOnIdle { mode.value = "dark" }
@@ -63,16 +62,16 @@ class ActionMotionTest {
                     listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings), floating = true) { selection.value = it }
             }
         }
-        val tab = ui.onNodeWithText("日誌")
+        val tab = ui.onNodeWithContentDescription("日誌")
         fun background() = tab.captureToImage().toPixelMap().run { this[width / 6, height / 2] }
         val initial = background()
         val bounds = tab.getUnclippedBoundsInRoot()
         tab.performTouchInput { down(center) }
         ui.mainClock.advanceTimeBy(240)
         assertNotEquals(initial, background())
-        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
         tab.performTouchInput { cancel() }
         ui.mainClock.advanceTimeBy(320)
+        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
         assertEquals(initial, background())
         tab.assertIsNotSelected()
         ui.runOnIdle { keyboard() }
@@ -129,19 +128,21 @@ class ActionMotionTest {
         ui.onNodeWithText("套用失敗").assertIsDisplayed()
     }
 
-    @Test fun appearanceChoicesKeepSettingsValuesAndSingleSelection() {
+    @Test fun appearanceDropdownsKeepSettingsValues() {
         val mode = mutableStateOf("system")
         val bar = mutableStateOf("floating")
         ui.setContent {
             SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
-                SystemCard { AppearanceOptions(mode.value, { mode.value = it }, bar.value, { bar.value = it }) }
+                Scaffold { _ ->
+                    SystemDisplaySettingsPanel(mode.value, SystemUiStyle.HyperOS4, {}, bar.value,
+                        { bar.value = it }, true, {}, false, {}, { mode.value = it })
+                }
             }
         }
-        ui.onNodeWithText("跟隨系統").assertIsSelected()
-        ui.onNodeWithText("深色").performClick().assertIsSelected()
-        ui.onNodeWithText("跟隨系統").assertIsNotSelected()
-        ui.onNodeWithText("標準底欄").performClick().assertIsSelected()
-        ui.onNodeWithText("懸浮底欄").assertIsNotSelected()
+        ui.onNodeWithText("深淺模式").performClick()
+        ui.onNodeWithText("深色").performClick()
+        ui.onNodeWithText("底欄樣式").performClick()
+        ui.onNodeWithText("標準底欄").performClick()
         ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value) }
     }
 

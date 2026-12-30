@@ -55,8 +55,11 @@ class NavigationGestureTest {
 
     private fun checkTabSpacing() {
         val tabs = listOf("概觀", "日誌", "設定").map { tab(it).getUnclippedBoundsInRoot() }
-        check(tabs.all { it.right - it.left >= 48.dp && it.bottom - it.top >= 48.dp }) { "Small tab: $tabs" }
-        check(tabs.zipWithNext().all { (a, b) -> b.left - a.right in 7.dp..9.dp && a.top == b.top }) { "Tab spacing: $tabs" }
+        // GlassNavigationBar handles touches on the entire bar, outside the padded semantic slots.
+        val centers = tabs.map { (it.left + it.right) / 2 }
+        check(tabs.all { it.right - it.left >= 48.dp && it.top == tabs.first().top }) { "Tab alignment: $tabs" }
+        check(centers[1] - centers[0] >= 48.dp &&
+            (centers[2] - centers[1]) - (centers[1] - centers[0]) in (-2).dp..2.dp) { "Tab spacing: $tabs" }
     }
 
     @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
@@ -66,6 +69,7 @@ class NavigationGestureTest {
         ui.onRoot().performTouchInput { swipeLeft() }
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
+        capture(activity, "navigation-logs")
         tab("設定").performClick()
         ui.onNodeWithText("運作模式").assertIsDisplayed()
         ui.onRoot().performTouchInput { swipeRight() }
@@ -141,6 +145,35 @@ class NavigationGestureTest {
         capture(activity, "navigation-download")
         ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         tab("概觀").assertIsSelected()
+    }
+
+    @Test fun settingsAppearanceAndAboutReturnToSettings() = withNavigation("floating", blur = true) { activity ->
+        tab("設定").performTouchInput { click() }
+        ui.onNodeWithText("運作模式").assertIsDisplayed()
+        ui.onRoot().performTouchInput { swipeUp() }
+        ui.onNodeWithText("介面與顯示").performScrollTo().performClick()
+        ui.onNodeWithText("底欄樣式").assertIsDisplayed()
+        capture(activity, "navigation-display")
+        ui.onNodeWithText("底欄樣式").performClick()
+        ui.onNodeWithText("標準底欄").assertIsDisplayed()
+        capture(activity, "navigation-styles")
+        ui.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("標準底欄").assertDoesNotExist()
+        ui.onNodeWithContentDescription("返回").performClick()
+        tab("設定").assertIsSelected()
+        ui.onNodeWithText("關於").performScrollTo().assertIsDisplayed()
+        if (DiscordEndpoint.availability(activity) == DiscordAvailability.MISSING) {
+            ui.onNodeWithText("Discord 豐富狀態").assertIsNotEnabled()
+        }
+        capture(activity, "navigation-settings")
+        ui.onNodeWithText("關於").performClick()
+        ui.onNodeWithText("查看原始碼").assertIsDisplayed()
+        capture(activity, "navigation-about")
+        ui.onNodeWithText("裝置資訊").performScrollTo().performClick()
+        ui.onNodeWithText("機型").assertIsDisplayed()
+        ui.onNodeWithText("完成").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("返回").performClick()
+        tab("設定").assertIsSelected()
     }
 
     @Test fun standardWithoutBlurSupportsSwipes() = withNavigation("standard", blur = false) {
