@@ -62,6 +62,46 @@ class NavigationGestureTest {
             (centers[2] - centers[1]) - (centers[1] - centers[0]) in (-2).dp..2.dp) { "Tab spacing: $tabs" }
     }
 
+    // Sample the rendered activity at known Compose frame times. Screenshots cost wall
+    // time, so these samples verify motion and ordering, not device frame rate.
+    private fun traceMotion(name: String, count: Int, action: () -> Unit) {
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onRoot().capturePage("navigation-$name-00")
+            action()
+            for (step in 1..count) {
+                ui.mainClock.advanceTimeBy(48)
+                ui.onRoot().capturePage("navigation-$name-${step.toString().padStart(2, '0')}")
+            }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.waitForIdle()
+        ui.onRoot().capturePage("navigation-$name-end")
+    }
+
+    @Test fun motionPressCancelNavigatePopupAndReturn() = withNavigation("floating", blur = true) { activity ->
+        val logs = tab("日誌")
+        val bounds = logs.getUnclippedBoundsInRoot()
+        traceMotion("hold", 5) { logs.performTouchInput { down(center) } }
+        tab("概觀").assertIsSelected()
+        traceMotion("cancel", 8) { logs.performTouchInput { cancel() } }
+        check(bounds == logs.getUnclippedBoundsInRoot())
+        tab("概觀").assertIsSelected()
+        traceMotion("switch", 12) { logs.performTouchInput { click() } }
+        logs.assertIsSelected()
+        ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
+        traceMotion("open", 8) { ui.onNodeWithContentDescription("更多日誌操作").performClick() }
+        ui.onNodeWithText("清除日誌").assertIsDisplayed()
+        traceMotion("dismiss", 8) { ui.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() } }
+        ui.onNodeWithText("清除日誌").assertDoesNotExist()
+        logs.assertIsSelected()
+        traceMotion("back", 12) { ui.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() } }
+        tab("概觀").assertIsSelected()
+        ui.onNodeWithText("診斷與記錄說明").assertIsNotDisplayed()
+    }
+
     @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
         tab("概觀").assertIsSelected()
         checkTabSpacing()
@@ -223,12 +263,14 @@ class NavigationGestureTest {
         ui.onRoot().performTouchInput { swipeLeft() }
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
+        traceMotion("plain", 8) { tab("概觀").performTouchInput { click() } }
+        tab("概觀").assertIsSelected()
     }
 
     @Test fun compatibleFloatingBarSupportsClicks() = withNavigation("floating", blur = true, haze = true) {
         checkTabSpacing()
         ui.onRoot().capturePage("navigation-haze")
-        tab("日誌").performClick()
+        traceMotion("compatible", 8) { tab("日誌").performTouchInput { click() } }
         ui.onNodeWithText("診斷與記錄說明").performClick()
         ui.onNodeWithText("完成").assertIsDisplayed().performClick()
         ui.mainClock.advanceTimeBy(320)
