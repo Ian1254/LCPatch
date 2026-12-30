@@ -47,11 +47,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
@@ -89,10 +87,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -110,11 +106,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import com.lcpatch.SystemButton as Button
 import com.lcpatch.SystemCard as Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -193,6 +185,7 @@ class MainActivity : ComponentActivity() {
         var revision by remember { mutableIntStateOf(0) }
         var refreshingLogs by remember { mutableStateOf(false) }
         var events by remember { mutableStateOf<List<LogEvent>>(emptyList()) }
+        var expandedDays by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
         var diagnosticBusy by remember { mutableStateOf(false) }
         var showClearLogDialog by rememberSaveable { mutableStateOf(false) }
         var notice by taskState.notice
@@ -237,11 +230,13 @@ class MainActivity : ComponentActivity() {
         }
         var fontName by remember { mutableStateOf(translations.fontName()) }
         var activePackRevision by remember { mutableIntStateOf(0) }
-        var runtimeInspection by remember(rootMode, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
-            mutableStateOf(RuntimeInspection())
+        var inspected by remember(rootMode, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
+            mutableStateOf<RuntimeInspection?>(null)
         }
+        val runtimeInspection = inspected ?: RuntimeInspection()
         val scopeStatus by ModernApp.scopeStatus.collectAsState()
         var rootStatus by remember { mutableStateOf("未檢查") }
+        var rootCheckRunning by remember { mutableStateOf(false) }
         var navigationStyle by remember { mutableStateOf(appPrefs.getString("navigation_style", "floating") ?: "floating") }
         var blurEnabled by remember { mutableStateOf(appPrefs.getBoolean("blur_enabled", true)) }
         var hazeRendererEnabled by remember { mutableStateOf(appPrefs.getBoolean("haze_renderer_enabled", false)) }
@@ -326,6 +321,7 @@ class MainActivity : ComponentActivity() {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) { logs.clear() }
+                    expandedDays = arrayListOf()
                     revision++
                     taskState.success("日誌與診斷快照已清除")
                 } catch (error: Exception) {
@@ -601,12 +597,15 @@ class MainActivity : ComponentActivity() {
             ModernApp.refreshScope()
         }
         fun refreshRootStatus(showNotice: Boolean) {
-            if (!rootMode || rootStatus == "正在請求") return
+            if (!rootMode || rootCheckRunning) return
             // Mark the check as running synchronously, and use the composition
             // scope so an onResume effect restart cannot cancel the Root prompt.
-            rootStatus = "正在請求"
+            rootCheckRunning = true
+            if (showNotice || rootStatus == "未檢查") rootStatus = "正在請求"
             scope.launch {
-                val granted = withContext(Dispatchers.IO) { requestRoot() }
+                val granted = try { withContext(Dispatchers.IO) { requestRoot() } }
+                    finally { rootCheckRunning = false }
+                if (!rootMode) return@launch
                 rootStatus = if (granted) "已授權" else "未取得授權"
                 if (showNotice) {
                     if (granted) taskState.success("Root 權限已授予")
@@ -765,13 +764,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         val inspectionInProgress = rootMode && page == OVERVIEW && !applying
-        var checkingRuntime by remember { mutableStateOf(false) }
+        // Refresh the same pack silently. Only a genuinely new selection lacks a result.
+        val checkingRuntime = rootMode && inspected == null
         LaunchedEffect(inspectionInProgress, resumeRevision, rootStatus, activeName, activeVersion, translationEnabled, targetLanguage.id, activePackRevision) {
-            if (!rootMode) runtimeInspection = RuntimeInspection()
             if (inspectionInProgress) {
-                checkingRuntime = true
-                try { runtimeInspection = withContext(Dispatchers.IO) { translations.inspectRuntime() } }
-                finally { checkingRuntime = false }
+                inspected = withContext(Dispatchers.IO) { translations.inspectRuntime() }
             }
         }
         fun convertCurrent(conversion: TextConversion) {
@@ -790,7 +787,7 @@ class MainActivity : ComponentActivity() {
                     activeScript=translations.activeScript()
                     translationEnabled=translations.translationEnabled()
                     downloadedPacks=translations.downloaded()
-                    runtimeInspection=withContext(Dispatchers.IO) {translations.inspectRuntime()}
+                    inspected=withContext(Dispatchers.IO) {translations.inspectRuntime()}
                     taskState.success("轉換完成，重啟遊戲後生效")
                 } catch(error: kotlinx.coroutines.CancellationException) {
                     throw error
@@ -1002,10 +999,10 @@ class MainActivity : ComponentActivity() {
                         contentPadding = PaddingValues(
                             start = systemPageGutter(),
                             end = systemPageGutter(),
-                            top = padding.calculateTopPadding() + 12.dp,
-                            bottom = padding.calculateBottomPadding() + 16.dp
+                            top = padding.calculateTopPadding() + PageGap,
+                            bottom = padding.calculateBottomPadding() + PageGap
                         ),
-                        verticalArrangement = Arrangement.spacedBy(if(visiblePage==LOGS) 0.dp else if (hyper) 12.dp else 8.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (visiblePage == LOGS) 0.dp else PageGap)
                     ) {
                         if (!hyper && visiblePage in topPages) item { Spacer(Modifier.height(64.dp)) }
                         if (visiblePage == SETTINGS) item { SectionLabel("運作環境") }
@@ -1090,7 +1087,7 @@ class MainActivity : ComponentActivity() {
                             )
                             GAME_MODS -> if (modsVisible) {
                                 item {
-                                    Card(insideMargin = PaddingValues(18.dp)) {
+                                    Card(insideMargin = PaddingValues(CardInset)) {
                                         Text("已啟用 ${gameMods.count { it.enabled }} / ${gameMods.size}", style = MiuixTheme.textStyles.title2)
                                         Text("支援 Carra、Carra2、Lunartique ZIP 貼圖及 FMOD .bank。下方模組優先。", fontSize = 14.sp)
                                         modStatus?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 14.sp) }
@@ -1111,7 +1108,7 @@ class MainActivity : ComponentActivity() {
                                         SwitchPreference(title = mod.name, checked = mod.enabled, enabled = !modsBusy,
                                             summary = "${mod.kind} · ${mod.files} 項" + if (mod.skipped > 0) " · 已略過 ${mod.skipped} 項" else "",
                                             onCheckedChange = { changeMod(mod, ModAction.Toggle) })
-                                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                                             TextButton("上移", { changeMod(mod, ModAction.Up) }, enabled = !modsBusy && i > 0)
                                             TextButton("下移", { changeMod(mod, ModAction.Down) }, enabled = !modsBusy && i < gameMods.lastIndex)
                                             TextButton("移除", { removeMod = mod }, enabled = !modsBusy)
@@ -1141,8 +1138,10 @@ class MainActivity : ComponentActivity() {
                                 onImport = { customPackPicker.launch(arrayOf("application/zip", "application/octet-stream")) },
                                 onReset = { logs.resetSelectedFolder(); revision++; taskState.success("已改回預設暫存位置") }
                             )
-                            LOGS -> logPage(events)
-                            ABOUT -> aboutPage(game)
+                            LOGS -> logPage(events, expandedDays) { day ->
+                                expandedDays = ArrayList(expandedDays).apply { if (!remove(day)) add(day) }
+                            }
+                            ABOUT -> aboutContent(game.version, rootMode)
                             UPDATE -> updatePage(
                                 updateChannel = updateChannel,
                                 onUpdateChannel = { value ->
@@ -1241,8 +1240,8 @@ class MainActivity : ComponentActivity() {
                     val noticeModifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(
-                            start = 18.dp,
-                            end = 18.dp,
+                            start = systemPageGutter(),
+                            end = systemPageGutter(),
                             bottom = systemNoticeBottomOffset()
                         )
                     SystemNotice(currentNotice.message, currentNotice.kind == UiNoticeKind.Error,
@@ -1479,17 +1478,17 @@ class MainActivity : ComponentActivity() {
                     if(logs.selectedFolder()!=null) com.lcpatch.SystemTextButton("改回預設暫存位置", onReset)
                 }
                 ArrowPreference(modifier = PreferenceItemModifier, title = "應用程式更新", summary = "更新渠道與檢查更新", onClick = onUpdate)
-                if (LimbusPresence.supported) {
-                    var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
-                    val installed = remember(resumeRevision) { LimbusPresence.installed(this@MainActivity) }
-                    SwitchPreference("Discord 豐富狀態",
-                        summary = if (installed) "從概觀啟動時分享 Limbus Company 與遊玩時間" else "請安裝 Discord 並登入",
-                        enabled = installed || sharing, checked = sharing, onCheckedChange = { enabled ->
-                            appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
-                            sharing = enabled
-                            if (!enabled) LimbusPresence.stop(this@MainActivity)
-                        })
-                }
+                var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
+                val supported = LimbusPresence.supported
+                val installed = remember(resumeRevision) { supported && LimbusPresence.installed(this@MainActivity) }
+                val status by LimbusPresence.status.collectAsState()
+                SwitchPreference("Discord 豐富狀態",
+                    summary = presenceSummary(supported, installed, sharing, status),
+                    enabled = installed || sharing, checked = sharing, onCheckedChange = { enabled ->
+                        appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
+                        sharing = enabled
+                        if (!enabled) LimbusPresence.stop(this@MainActivity)
+                    })
                 SwitchPreference("顯示更新提示", checked = showUpdatePrompts, onCheckedChange = onShowUpdatePrompts)
                 ArrowPreference(modifier = PreferenceItemModifier, title = "關於", last=true, summary = "版本與元件", onClick = onAbout)
             }
@@ -1510,56 +1509,6 @@ class MainActivity : ComponentActivity() {
     ) {
         item { SystemDisplaySettingsPanel(themeMode,systemUiStyle,onSystemUiStyle,navigationStyle,onNavigationStyle,
             blurEnabled,onBlurEnabled,hazeRendererEnabled,onHazeRendererEnabled,onThemeMode) }
-    }
-
-    private fun LazyListScope.logPage(events: List<LogEvent>) {
-        item { SystemLogGuide(events.size,events.count { it.level=="ERROR" },events.count { it.level=="WARN" }) }
-        groupLogEventsByDate(events,java.time.ZoneId.systemDefault()).forEach { group ->
-            item { Box(Modifier.padding(top=20.dp,bottom=10.dp)) { SectionLabel(group.label) } }
-            itemsIndexed(group.events) {index,event -> SystemLogRecord(event,index==0,index==group.events.lastIndex)}
-        }
-    }
-
-    private fun LazyListScope.aboutPage(game: GameInfo) {
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painter = painterResource(R.drawable.ic_launcher), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(96.dp).clip(CircleShape))
-                Spacer(Modifier.height(14.dp))
-                Text("LCPatch", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(3.dp))
-                Text("Limbus Company 漢化與字型修正", color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
-            }
-        }
-        item {
-            Card(insideMargin=PaddingValues(18.dp)) {
-                Detail("LCPatch 版本",BuildConfig.VERSION_NAME)
-                Detail("遊戲版本",game.version.substringBefore(" ("))
-            }
-        }
-
-        item {
-            Card(insideMargin = PaddingValues(18.dp), colors = translucentAboutCardColors()) {
-                Text("詳細資訊", style = MiuixTheme.textStyles.title2)
-                Spacer(Modifier.height(10.dp))
-                Detail("核心元件", "LSPosed API 102")
-                Detail("介面風格", LocalSystemUiStyle.current.label)
-                Detail("文字轉換", "opencc4j 1.14.0")
-                Detail("目標架構", "arm64-v8a")
-                Detail("儲存目錄", if (translations.rootMode()) "/sdcard/LCPatch" else "App 私有儲存空間")
-            }
-        }
-        item {
-            Card(insideMargin = PaddingValues(18.dp), colors = translucentAboutCardColors()) {
-                Text("裝置資訊", style = MiuixTheme.textStyles.title2)
-                Spacer(Modifier.height(8.dp))
-                Detail("機型", "${Build.MANUFACTURER} ${Build.MODEL}")
-                Detail("裝置", Build.DEVICE)
-                Detail("系統版本", "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}")
-                Detail("架構", Build.SUPPORTED_ABIS.joinToString())
-            }
-        }
-        item { InfoCard("關於 LCPatch", "LCPatch 用於管理社群與自訂漢化、字型以及語言覆蓋設定。", translucent = true) }
-        item { InfoCard("開放原始碼與致謝", "介面採用 compose-miuix-ui，LSPosed 整合採用 libxposed API 102，繁簡轉換採用 opencc4j。漢化內容與授權條款歸各翻譯組及原作者所有。", translucent = true) }
     }
 
     private fun LazyListScope.updatePage(
@@ -1606,7 +1555,7 @@ class MainActivity : ComponentActivity() {
         if (!rootMode) item { InfoCard("無 root 使用方式", "授權 Stellar 並下載漢化包後，點「啟動遊戲」，在遊戲標題畫面開始並確認下載。Android 11 以上選日本語時，請保持解鎖，解壓時會暫回 LCPatch，套用後自動返回原遊戲。其他情況請在解壓時切回 LCPatch，套用完成再切回遊戲。") }
         if (rootMode) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
         if (rootMode) item {
-            Card(insideMargin = PaddingValues(18.dp)) {
+            Card(insideMargin = PaddingValues(CardInset)) {
                 Text("1 · 模組作用域", style = MiuixTheme.textStyles.title2)
                 Spacer(Modifier.height(6.dp))
                 Text("檢查 LCPatch 模組與 Limbus Company 作用域，不會跳轉至其他 App。\n目前狀態：$scopeStatus", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -1615,7 +1564,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (rootMode) item {
-            Card(insideMargin = PaddingValues(18.dp)) {
+            Card(insideMargin = PaddingValues(CardInset)) {
                 Text("2 · Root 權限", style = MiuixTheme.textStyles.title2)
                 Spacer(Modifier.height(6.dp))
                 Text("檢查 LCPatch 是否能使用 Root 權限，不會開啟其他 App。\n目前狀態：$rootStatus", color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -1630,14 +1579,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun Detail(label: String, value: String) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(label, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
-            Text(value)
-        }
-        Spacer(Modifier.height(6.dp))
-    }
-
     @Composable
     private fun ProgressActionButton(
         text: String,
@@ -1649,17 +1590,13 @@ class MainActivity : ComponentActivity() {
         SystemProgressActionButton(text, progress, busy, enabled, onClick)
     }
 
-    @Composable private fun InfoCard(title: String, body: String, translucent: Boolean = false) {
-        Card(insideMargin=PaddingValues(20.dp)) {
+    @Composable private fun InfoCard(title: String, body: String) {
+        Card(insideMargin=PaddingValues(CardInset)) {
             Text(title,fontSize=16.sp,lineHeight=24.sp,fontWeight=FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
             Text(body,fontSize=14.sp,lineHeight=22.sp,color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }
-
-    @Composable private fun translucentAboutCardColors() = CardDefaults.defaultColors(
-        color = MiuixTheme.colorScheme.surfaceContainer
-    )
 
     @Composable private fun SectionLabel(text: String) = SystemSectionLabel(text)
 
@@ -1712,7 +1649,7 @@ class MainActivity : ComponentActivity() {
         refresh: () -> Unit, install: (TranslationEntry) -> Unit
     ) {
         if (error != null) item {
-            Card(insideMargin = PaddingValues(18.dp)) {
+            Card(insideMargin = PaddingValues(CardInset)) {
                 Text(error, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 TextButton(text = "重試", enabled = !loading && !applying, onClick = refresh)
             }

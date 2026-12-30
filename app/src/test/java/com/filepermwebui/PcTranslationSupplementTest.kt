@@ -339,16 +339,12 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 
                         }
                         1 -> {
-                            item { SystemLogGuide(500,5,1) }
                             listOf(
                                 LogEvent("2026-11-13T17:36:24.402Z", "ERROR", "APP_ACTION", "套用失敗：PC 翻譯處理未完成，尚未寫入遊戲", ""),
                                 LogEvent("2026-11-13T17:36:03.271Z", "ERROR", "translation.install_failed", "無法處理漢化內容，請分享診斷文件查看完整原因。", ""),
                                 LogEvent("2026-11-13T17:36:03.264Z", "INFO", "download.completed", "漢化資源已下載完成", ""),
-                                LogEvent("2026-11-13T17:35:03.264Z", "INFO", "translation.textasset.index", "已建立內建文字資源索引", "")
-                            ).let { events -> groupLogEventsByDate(events,java.time.ZoneId.systemDefault()).forEach { group ->
-                                item { Box(Modifier.padding(top=20.dp,bottom=10.dp)) {SystemSectionLabel(group.label)} }
-                                group.events.forEachIndexed {i,event -> item {SystemLogRecord(event,i==0,i==group.events.lastIndex)} }
-                            } }
+                                LogEvent("2026-11-12T17:35:03.264Z", "INFO", "translation.textasset.index", "已建立內建文字資源索引", "")
+                            ).let { events -> logPage(events, emptyList()) {} }
                         }
                         else -> {
                             item { SystemSectionLabel("運作環境") }
@@ -440,9 +436,31 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
     }
 }
 
+@PreviewTest @Preview(name="AboutLight",widthDp=393,heightDp=1160)
+@Composable fun AboutLight() = AboutFixture("light", true)
+
+@PreviewTest @Preview(name="AboutDarkLarge",widthDp=320,heightDp=1500,fontScale=1.5f)
+@Composable fun AboutDarkLarge() = AboutFixture("dark", false)
+
+@Composable private fun AboutFixture(mode: String, root: Boolean) = SystemUiTheme(SystemUiStyle.HyperOS4, mode) {
+    SystemCanvas {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(PageGap), verticalArrangement = Arrangement.spacedBy(PageGap)) {
+            item { SystemInnerTopBar("關於", {}) }
+            aboutContent("1.119.0 (123)", root)
+        }
+    }
+}
+
+@PreviewTest @Preview(name="AppearanceLightLarge",widthDp=320,heightDp=1000,fontScale=1.5f)
+@Composable fun AppearanceLightLarge() = SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+    SystemCanvas { Column(Modifier.padding(PageGap)) {
+        SystemDisplaySettingsPanel("system",SystemUiStyle.HyperOS4,{},"standard",{},false,{},false,{},{})
+    } }
+}
+
 @PreviewTest @Preview(name="Appearance",widthDp=393,heightDp=852)
 @Composable fun Appearance()=SystemUiTheme(SystemUiStyle.HyperOS4,"dark") {
-    Scaffold(containerColor=Color.Transparent,contentWindowInsets=WindowInsets(0,0,0,0),
+    Scaffold(containerColor=MiuixTheme.colorScheme.surface,contentWindowInsets=WindowInsets(0,0,0,0),
         topBar={SystemInnerTopBar("介面與顯示",{})}) { padding ->
         LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=12.dp,end=12.dp,
             top=padding.calculateTopPadding()+12.dp,bottom=16.dp)) {
@@ -630,11 +648,10 @@ class InstalledIdentityAndLogDateTest {
                 SystemSectionLabel("運作狀態")
                 SystemEnvironmentPanel(state, {}, {}, {}, "授權／檢查 Stellar")
             }
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)))
-            Box(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(top = 212.dp, start = 28.dp)
-                .widthIn(min = 208.dp, max = 260.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer)) {
+            // Static row preview only. NavigationGestureTest checks real popup placement.
+            Column(Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(top = 212.dp, start = PageGap + CardInset)
+                .width(240.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                .background(MiuixTheme.colorScheme.surfaceContainer).padding(vertical = 8.dp)) {
                 packMenuEntry(packs, false, "ourplay", state.name, state.packVersion, {}, {}).items.forEach {
                     GlassPopupItem(it, {})
                 }
@@ -858,7 +875,7 @@ class ReleaseDataRegressionTest {
             SystemPackDeleteActions(selecting,false,true,selecting,false,{},{},{})
         }
     }) {padding ->
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=14.dp,end=14.dp,top=padding.calculateTopPadding()+12.dp,bottom=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=PageGap,end=PageGap,top=padding.calculateTopPadding()+PageGap,bottom=PageGap),verticalArrangement=Arrangement.spacedBy(PageGap)) {
             item { SystemDownloadedPackCard("零協會漢化", "2026111401", applied = true, checked = selecting, batchMode = selecting) }
             item { SystemDownloadedPackCard("日文字形漢化（日本語）", "v1.119.0", applied = false, checked = selecting, batchMode = selecting) }
             item { SystemDownloadedPackCard("匯入漢化包", "sha256:" + "a".repeat(64), applied = false, batchMode = selecting) }

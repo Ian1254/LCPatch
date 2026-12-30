@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -45,12 +46,23 @@ class NavigationGestureTest {
         }
     }
 
-    @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
-        tab("概觀").assertIsSelected()
+    private fun capture(activity: MainActivity, name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureNavigation") == "true") {
             val image = ui.onRoot().captureToImage().asAndroidBitmap()
-            File(activity.cacheDir, "navigation.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(activity.cacheDir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    private fun checkTabSpacing() {
+        val tabs = listOf("概觀", "日誌", "設定").map { tab(it).getUnclippedBoundsInRoot() }
+        check(tabs.all { it.right - it.left >= 48.dp && it.bottom - it.top >= 48.dp }) { "Small tab: $tabs" }
+        check(tabs.zipWithNext().all { (a, b) -> b.left - a.right in 7.dp..9.dp && a.top == b.top }) { "Tab spacing: $tabs" }
+    }
+
+    @Test fun glassSwipeClickAndBackStayInSync() = withNavigation("floating", blur = true) { activity ->
+        tab("概觀").assertIsSelected()
+        checkTabSpacing()
+        capture(activity, "navigation")
         ui.onRoot().performTouchInput { swipeLeft() }
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
@@ -104,8 +116,9 @@ class NavigationGestureTest {
         tab("日誌").assertIsSelected()
     }
 
-    @Test fun packDropdownAndInnerPageBackReturnToOverview() = withNavigation("floating", blur = true) {
+    @Test fun packDropdownAndInnerPageBackReturnToOverview() = withNavigation("floating", blur = true) { activity ->
         val trigger = ui.onNodeWithText("選擇漢化包").assertIsEnabled()
+        val anchor = trigger.getUnclippedBoundsInRoot()
         val activate = checkNotNull(trigger.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         trigger.performClick()
         // The background shortcut may be off-screen. Only popup items are selectable.
@@ -116,21 +129,29 @@ class NavigationGestureTest {
             throw AssertionError("Missing download menu item: ${ui.onRoot().printToString()}", timeout)
         }
         ui.onNode(option).assertIsDisplayed()
+        val row = ui.onNode(option).getUnclippedBoundsInRoot()
+        check(row.top - anchor.bottom in 0.dp..24.dp && row.left - anchor.left in (-1).dp..12.dp) {
+            "Pack menu not below start: $anchor -> $row"
+        }
+        capture(activity, "navigation-menu")
         // Repeated keyboard/accessibility activation must not restart the loading state.
         ui.runOnIdle { activate() }
         ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
         ui.onNode(option).assertIsDisplayed().performClick()
+        capture(activity, "navigation-download")
         ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         tab("概觀").assertIsSelected()
     }
 
     @Test fun standardWithoutBlurSupportsSwipes() = withNavigation("standard", blur = false) {
+        checkTabSpacing()
         ui.onRoot().performTouchInput { swipeLeft() }
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
     }
 
     @Test fun compatibleFloatingBarSupportsClicks() = withNavigation("floating", blur = true, haze = true) {
+        checkTabSpacing()
         tab("日誌").performClick()
         ui.onNodeWithText("診斷與記錄說明").performClick()
         ui.onNodeWithText("完成").assertIsDisplayed().performClick()

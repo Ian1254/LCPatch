@@ -3,7 +3,15 @@ package com.lcpatch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Scaffold
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +29,142 @@ import org.junit.Test
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun actionAndOptionTextHaveContrastInBothThemes() {
+        fun checkContrast(label: String, ink: Color, surface: Color) {
+            val a = ink.compositeOver(surface).luminance()
+            val b = surface.luminance()
+            val ratio = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+            check(ratio >= 4.5f) { "$label contrast $ratio" }
+        }
+        val mode = mutableStateOf("light")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, mode.value) {
+                val colors = MiuixTheme.colorScheme
+                val palette = systemSurfacePalette()
+                checkContrast("${mode.value} primary", Color.White, ActionFill)
+                checkContrast("${mode.value} text action", palette.actionInk, colors.surfaceContainer)
+                checkContrast("${mode.value} selected", colors.onSurface, palette.selected)
+                checkContrast("${mode.value} unselected", colors.onSurface, colors.surface)
+                checkContrast("${mode.value} tab", colors.onSurface.copy(alpha = .68f), colors.surfaceContainer)
+            }
+        }
+        ui.runOnIdle { mode.value = "dark" }
+        ui.waitForIdle()
+    }
+
+    @Test fun pressingATabAndCancellingRestoresItsAppearanceWithoutNavigating() {
+        val selection = mutableStateOf(0)
+        lateinit var keyboard: () -> Unit
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                val manager = LocalInputModeManager.current
+                keyboard = { manager.requestInputMode(InputMode.Keyboard) }
+                SystemBottomNavigation(selection.value, listOf("概觀", "日誌", "設定"),
+                    listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings), floating = true) { selection.value = it }
+            }
+        }
+        val tab = ui.onNodeWithText("日誌")
+        fun background() = tab.captureToImage().toPixelMap().run { this[width / 6, height / 2] }
+        val initial = background()
+        val bounds = tab.getUnclippedBoundsInRoot()
+        tab.performTouchInput { down(center) }
+        ui.mainClock.advanceTimeBy(240)
+        assertNotEquals(initial, background())
+        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
+        tab.performTouchInput { cancel() }
+        ui.mainClock.advanceTimeBy(320)
+        assertEquals(initial, background())
+        tab.assertIsNotSelected()
+        ui.runOnIdle { keyboard() }
+        tab.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        tab.performKeyInput { pressKey(Key.Enter) }.assertIsSelected()
+    }
+
+    @Test fun populatedPackMenuKeepsNamesAndSelectionSeparate() {
+        val packs = listOf(DownloadedTranslation("OurPlay 神人漢化", "ourplay", version = "189"),
+            DownloadedTranslation("零協會漢化", "llc", version = "2026111901"))
+        val open = mutableStateOf(false)
+        var applied: DownloadedTranslation? = null
+        val state = OverviewUiState(packs[0].name, "繁體", "日本語", true, false, true, "1", false,
+            "", "", "", true, true, 1, "", packs[0].version)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                Scaffold { _ ->
+                    SystemTranslationPanel(state, {}, {}, {}, onChoosePack = { open.value = true }, packMenu = {
+                        SystemPackMenu(open.value, packs, false, packs[0].path, state.name, state.packVersion,
+                            { open.value = false }, {}, { applied = it })
+                    })
+                }
+            }
+        }
+        val trigger = ui.onNodeWithText(packs[0].name)
+        val bounds = trigger.getUnclippedBoundsInRoot()
+        trigger.performClick()
+        val first = ui.onNode(hasText(packs[0].name) and isSelected()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val second = ui.onNodeWithText(packs[1].name).assertIsDisplayed().assertIsNotSelected()
+        check(first.top >= bounds.bottom && second.getUnclippedBoundsInRoot().top >= first.bottom)
+        second.performClick()
+        ui.runOnIdle { assertEquals(packs[1], applied) }
+    }
+
+    @Test fun logDaysStartCollapsedAndToggleIndependently() {
+        val events = listOf(LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載", ""),
+            LogEvent("2026-11-12T12:00:00Z", "ERROR", "failed", "套用失敗", ""))
+        val days = groupLogEventsByDate(events, java.time.ZoneId.systemDefault())
+        val expanded = mutableStateOf(emptyList<String>())
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                LazyColumn { logPage(events, expanded.value) { day ->
+                    expanded.value = if (day in expanded.value) expanded.value - day else expanded.value + day
+                } }
+            }
+        }
+        events.forEach { ui.onNodeWithText(it.message).assertDoesNotExist() }
+        ui.onNodeWithText(days.first().label).performClick()
+        ui.onNodeWithText("完成下載").assertIsDisplayed()
+        ui.onNodeWithText("套用失敗").assertDoesNotExist()
+        ui.onNodeWithText(days.last().label).performClick()
+        ui.onNodeWithText(days.first().label).performClick()
+        ui.onNodeWithText("完成下載").assertDoesNotExist()
+        ui.onNodeWithText("套用失敗").assertIsDisplayed()
+    }
+
+    @Test fun appearanceChoicesKeepSettingsValuesAndSingleSelection() {
+        val mode = mutableStateOf("system")
+        val bar = mutableStateOf("floating")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemCard { AppearanceOptions(mode.value, { mode.value = it }, bar.value, { bar.value = it }) }
+            }
+        }
+        ui.onNodeWithText("跟隨系統").assertIsSelected()
+        ui.onNodeWithText("深色").performClick().assertIsSelected()
+        ui.onNodeWithText("跟隨系統").assertIsNotSelected()
+        ui.onNodeWithText("標準底欄").performClick().assertIsSelected()
+        ui.onNodeWithText("懸浮底欄").assertIsNotSelected()
+        ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value) }
+    }
+
+    @Test fun toolbarActionsHaveEqualBoundsAndBatchSelectionUsesWholeCard() {
+        val checked = mutableStateOf(false)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Column {
+                    SystemInnerTopBar("1 項", {}) { SystemPackDeleteActions(true, false, true, false, false, {}, {}, {}) }
+                    SystemDownloadedPackCard("測試漢化", "123", false, checked.value, batchMode = true,
+                        onToggle = { checked.value = !checked.value })
+                }
+            }
+        }
+        val back = ui.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
+        val delete = ui.onNodeWithContentDescription("刪除已選漢化包").assertIsNotEnabled().getUnclippedBoundsInRoot()
+        check(back.right - back.left == delete.right - delete.left && back.top == delete.top &&
+            back.bottom == delete.bottom && back.bottom - back.top >= 47.dp) {
+            "Uneven toolbar: $back / $delete"
+        }
+        ui.onNodeWithContentDescription("選取 測試漢化").assertIsOff().performClick().assertIsOn()
+    }
+
     @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {
         val loading = mutableStateOf(true)
         val open = mutableStateOf(true)
@@ -35,6 +179,7 @@ class ActionMotionTest {
                 }
             }
         }
+        ui.mainClock.advanceTimeBy(240)
         ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed().assertIsNotEnabled()
         ui.runOnIdle { loading.value = false }
         ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
@@ -44,6 +189,7 @@ class ActionMotionTest {
 
         // Closing during the next load must not flash the previous results.
         ui.runOnIdle { loading.value = true; open.value = true }
+        ui.mainClock.advanceTimeBy(240)
         ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed()
         ui.mainClock.autoAdvance = false
         try {
@@ -52,6 +198,16 @@ class ActionMotionTest {
             ui.onNodeWithText("下載漢化").assertDoesNotExist()
         } finally { ui.mainClock.autoAdvance = true }
         ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+
+        // A fast local read must skip the placeholder entirely.
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { loading.value = true; open.value = true }
+            ui.mainClock.advanceTimeBy(96)
+            ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+            ui.runOnIdle { loading.value = false }
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.onNodeWithText("下載漢化").assertIsDisplayed()
     }
 
     @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {
