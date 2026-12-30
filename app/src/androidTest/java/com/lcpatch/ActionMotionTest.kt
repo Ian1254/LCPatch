@@ -129,6 +129,33 @@ class ActionMotionTest {
         ui.onNodeWithText("套用失敗").assertIsDisplayed()
     }
 
+    @Test fun updateNotesKeepEmphasisAndThreeHighlights() {
+        val notes = "### 漢化包與操作\n- 在**概觀**切換漢化。\n- 顯示**套用進度**。\n- 更新提示。\n- 第四項。"
+        val suppress = mutableStateOf(false)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemCanvas { Column {
+                    SystemAppUpdatePromptContent("1.2.5-beta.2", "1.2.5", "beta", notes,
+                        suppress.value, { suppress.value = it }, {}, {})
+                    UpdateNotesEntry(notes)
+                } }
+            }
+        }
+        ui.onNodeWithText("在概觀切換漢化。").assertIsDisplayed()
+        ui.onNodeWithText("第四項。", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("不再顯示").performClick().assertIsOn()
+        ui.onRoot().capturePage("navigation-highlights")
+        ui.onNodeWithText("更新說明").performClick()
+        val full = ui.onNodeWithText("第四項。", substring = true).assertIsDisplayed()
+        val body = full.fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals(listOf("漢化包與操作", "概觀", "套用進度"), body.spanStyles.filter {
+            it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold
+        }.map { body.text.substring(it.start, it.end) })
+        full.capturePage("navigation-notes")
+        ui.onNodeWithText("完成").performClick()
+        ui.onNodeWithText("第四項。", substring = true).assertDoesNotExist()
+    }
+
     @Test fun appearanceDropdownsKeepSettingsValues() {
         val mode = mutableStateOf("system")
         val bar = mutableStateOf("floating")
@@ -141,6 +168,7 @@ class ActionMotionTest {
             }
         }
         ui.onNodeWithText("深淺模式").performClick()
+        ui.onRoot().capturePage("navigation-theme")
         ui.onNodeWithText("深色").performClick()
         ui.onNodeWithText("底欄樣式").performClick()
         ui.onNodeWithText("標準底欄").performClick()
@@ -165,6 +193,7 @@ class ActionMotionTest {
             "Uneven toolbar: $back / $delete"
         }
         ui.onNodeWithContentDescription("選取 測試漢化").assertIsOff().performClick().assertIsOn()
+        ui.onRoot().capturePage("navigation-batch")
     }
 
     @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {

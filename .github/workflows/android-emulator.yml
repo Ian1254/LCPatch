@@ -60,16 +60,19 @@ jobs:
           adb logcat -s AndroidRuntime:E TestRunner:I ActivityManager:W > test-runner.log 2>&1 &
           runner=com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner
           timeout 300 adb shell am instrument -w -e captureNavigation true "$runner" | tee tests.txt
-          grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
-          adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation.png
-          adb exec-out run-as com.lcpatch cat cache/navigation-menu.png > navigation-menu.png
-          adb exec-out run-as com.lcpatch cat cache/navigation-download.png > navigation-download.png
-          for page in logs display settings about styles; do
-            adb exec-out run-as com.lcpatch cat "cache/navigation-$page.png" > "navigation-$page.png"
+          # Keep partial screenshots for diagnosis even if an assertion failed. ADB can
+          # briefly go offline at instrumentation teardown; never retry the tests here.
+          screenshot() {
+            timeout 20 adb wait-for-device && timeout 15 adb exec-out run-as com.lcpatch cat "cache/$1.png" > "$1.png" && file "$1.png" | grep -q 'PNG image'
+          }
+          pages=(menu download logs display settings about styles library translation options update channel device standard haze highlights notes theme batch)
+          screenshot navigation || screenshot navigation
+          for page in "${pages[@]}"; do
+            screenshot "navigation-$page" || screenshot "navigation-$page" || echo "Missing: $page"
           done
-          if adb shell run-as com.lcpatch test -f cache/navigation-expanded.png; then
-            adb exec-out run-as com.lcpatch cat cache/navigation-expanded.png > navigation-expanded.png
-          fi
+          if adb shell run-as com.lcpatch test -f cache/navigation-expanded.png; then screenshot navigation-expanded; fi
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
+          for page in "${pages[@]}"; do file "navigation-$page.png" | grep -q 'PNG image'; done
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
             sleep 4
@@ -85,6 +88,7 @@ jobs:
           timeout 90 adb shell am instrument -w -e captureNavigation true -e class 'com.lcpatch.NavigationGestureTest#glassSwipeClickAndBackStayInSync' "$runner" | tee dark-tests.txt
           grep -Eq '^OK \(1 test\)' dark-tests.txt
           adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation-dark.png
+          adb exec-out run-as com.lcpatch cat cache/navigation-logs.png > navigation-logs-dark.png
       - uses: actions/upload-artifact@v6
         if: always()
         with:

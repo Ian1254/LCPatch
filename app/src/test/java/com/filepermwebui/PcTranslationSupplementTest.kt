@@ -691,7 +691,7 @@ class InstalledIdentityAndLogDateTest {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)))
         SystemSheetSurface("應用程式更新", Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 24.dp)) {
             SystemAppUpdatePromptContent("1.2.5-beta.2", "1.2.5", "beta",
-                "- 可在概觀切換或重新套用已下載的漢化。\n- 下載列表顯示版本與套用進度。\n- 新增可在設定關閉的更新提示。",
+                "- 可在**概觀**切換或重新套用已下載的漢化。\n- 下載列表顯示**版本與套用進度**。\n- 新增可在設定關閉的更新提示。",
                 suppress = true, {}, {}, {})
         }
     }

@@ -427,8 +427,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val highlights = remember(releaseNotes) {
         releaseNotes.lineSequence().map(String::trim)
             .filter { it.isNotEmpty() && !it.startsWith("#") && it != "---" }
-            .map { it.removePrefix("- ").removePrefix("* ").replace("**", "").replace("`", "") }
-            .take(3).toList()
+            .take(3).map { updateNotesText(it.removePrefix("- ").removePrefix("* ")) }.toList()
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         val versions = listOf(
@@ -447,7 +446,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
         }
         if (highlights.isNotEmpty()) {
             Text("更新內容", Modifier.padding(top = 16.dp, bottom = 6.dp),
-                fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+                fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 highlights.forEach { change ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1052,8 +1051,7 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
             horizontalArrangement = Arrangement.spacedBy(IconGap)) {
             Text(name, Modifier.weight(1f), fontSize=18.sp,lineHeight=26.sp)
             if (batchMode) Box(Modifier.size(26.dp).alpha(if(enabled) 1f else .38f), Alignment.Center) {
-                val ring = if (checked) Modifier else Modifier.border(1.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = .35f), CircleShape)
-                Checkbox(checked, null, ring.clearAndSetSemantics {}, enabled = enabled)
+                Checkbox(checked, null, Modifier.clearAndSetSemantics {}, enabled = enabled)
             } else if (workProgress != null) {
                 SystemStatusLabel("正在套用", loading = true)
             } else if (applied) {

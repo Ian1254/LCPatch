@@ -1534,9 +1534,7 @@ class MainActivity : ComponentActivity() {
                     updateReady -> {Spacer(Modifier.height(16.dp));Button(installUpdate,Modifier.fillMaxWidth()) {Text("安裝更新")}}
                     newer -> {
                         Spacer(Modifier.height(12.dp))
-                        if(release?.notes?.isNotBlank()==true) SystemSecondaryEntry("更新說明") {
-                            Text(release.notes,Modifier.padding(horizontal=24.dp),fontSize=14.sp,lineHeight=22.sp)
-                        }
+                        if (release != null) UpdateNotesEntry(release.notes)
                         Spacer(Modifier.height(12.dp))
                         ProgressActionButton(text=if(updateProgress==null) "下載更新" else progressDownloadLabel(updateProgress.total.takeIf {it>0}?.let {updateProgress.bytes.toFloat()/it}),
                             progress=updateProgress?.total?.takeIf {it>0}?.let {updateProgress.bytes.toFloat()/it},busy=updateProgress!=null,onClick=downloadUpdate)
