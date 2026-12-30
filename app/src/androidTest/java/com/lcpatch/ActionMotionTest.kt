@@ -3,6 +3,7 @@ package com.lcpatch
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -21,6 +22,63 @@ import org.junit.Test
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun logDaysStartCollapsedAndToggleIndependently() {
+        val events = listOf(LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載", ""),
+            LogEvent("2026-11-12T12:00:00Z", "ERROR", "failed", "套用失敗", ""))
+        val days = groupLogEventsByDate(events, java.time.ZoneId.systemDefault())
+        val expanded = mutableStateOf(emptyList<String>())
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                LazyColumn { logPage(events, expanded.value) { day ->
+                    expanded.value = if (day in expanded.value) expanded.value - day else expanded.value + day
+                } }
+            }
+        }
+        events.forEach { ui.onNodeWithText(it.message).assertDoesNotExist() }
+        ui.onNodeWithText(days.first().label).performClick()
+        ui.onNodeWithText("完成下載").assertIsDisplayed()
+        ui.onNodeWithText("套用失敗").assertDoesNotExist()
+        ui.onNodeWithText(days.last().label).performClick()
+        ui.onNodeWithText(days.first().label).performClick()
+        ui.onNodeWithText("完成下載").assertDoesNotExist()
+        ui.onNodeWithText("套用失敗").assertIsDisplayed()
+    }
+
+    @Test fun appearanceChoicesKeepSettingsValuesAndSingleSelection() {
+        val mode = mutableStateOf("system")
+        val bar = mutableStateOf("floating")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemCard { AppearanceOptions(mode.value, { mode.value = it }, bar.value, { bar.value = it }) }
+            }
+        }
+        ui.onNodeWithText("跟隨系統").assertIsSelected()
+        ui.onNodeWithText("深色").performClick().assertIsSelected()
+        ui.onNodeWithText("跟隨系統").assertIsNotSelected()
+        ui.onNodeWithText("標準底欄").performClick().assertIsSelected()
+        ui.onNodeWithText("懸浮底欄").assertIsNotSelected()
+        ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value) }
+    }
+
+    @Test fun toolbarActionsHaveEqualBoundsAndBatchSelectionUsesWholeCard() {
+        val checked = mutableStateOf(false)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Column {
+                    SystemInnerTopBar("1 項", {}) { SystemPackDeleteActions(true, false, true, false, false, {}, {}, {}) }
+                    SystemDownloadedPackCard("測試漢化", "123", false, checked.value, batchMode = true,
+                        onToggle = { checked.value = !checked.value })
+                }
+            }
+        }
+        val back = ui.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
+        val delete = ui.onNodeWithContentDescription("刪除已選漢化包").assertIsNotEnabled().getUnclippedBoundsInRoot()
+        check(back.width == delete.width && back.height == delete.height && back.top == delete.top && back.height >= 47.dp) {
+            "Uneven toolbar: $back / $delete"
+        }
+        ui.onNodeWithContentDescription("選取 測試漢化").assertIsOff().performClick().assertIsOn()
+    }
+
     @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {
         val loading = mutableStateOf(true)
         val open = mutableStateOf(true)
@@ -35,6 +93,7 @@ class ActionMotionTest {
                 }
             }
         }
+        ui.mainClock.advanceTimeBy(240)
         ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed().assertIsNotEnabled()
         ui.runOnIdle { loading.value = false }
         ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
@@ -44,6 +103,7 @@ class ActionMotionTest {
 
         // Closing during the next load must not flash the previous results.
         ui.runOnIdle { loading.value = true; open.value = true }
+        ui.mainClock.advanceTimeBy(240)
         ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed()
         ui.mainClock.autoAdvance = false
         try {
@@ -52,6 +112,16 @@ class ActionMotionTest {
             ui.onNodeWithText("下載漢化").assertDoesNotExist()
         } finally { ui.mainClock.autoAdvance = true }
         ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+
+        // A fast local read must skip the placeholder entirely.
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { loading.value = true; open.value = true }
+            ui.mainClock.advanceTimeBy(96)
+            ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+            ui.runOnIdle { loading.value = false }
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.onNodeWithText("下載漢化").assertIsDisplayed()
     }
 
     @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {

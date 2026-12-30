@@ -122,7 +122,7 @@ internal fun TopLevelProgressiveBar(
         }
 
         androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().height(barHeight).padding(top=statusInset,start=24.dp,end=12.dp),
+            Modifier.fillMaxWidth().height(barHeight).padding(top=statusInset,start=systemPageGutter() + CardInset,end=systemPageGutter()),
             verticalAlignment=Alignment.CenterVertically
         ) {
             Box(Modifier.weight(1f).height(barHeight-statusInset),contentAlignment=Alignment.CenterStart) {

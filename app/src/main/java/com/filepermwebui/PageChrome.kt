@@ -2,10 +2,16 @@ package com.lcpatch
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
@@ -23,21 +29,35 @@ import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.PopupLayout
 internal class PageChrome(val glass: Backdrop?, val haze: HazeState?)
 internal val LocalPageChrome = staticCompositionLocalOf<PageChrome?> { null }
 
+internal val PageActionSize = 48.dp
+private val PageGlyphSize = 24.dp
+
 @Composable
-internal fun LogMenuButton(anchor: GlassPopupAnchor, busy: Boolean, expanded: Boolean, open: () -> Unit) {
-    val modifier = Modifier.glassPopupAnchor(anchor, 24.dp).semantics {
-        contentDescription = if (busy) "正在收集診斷" else "更多日誌操作"
-        stateDescription = if (expanded) "已展開" else "已收合"
-    }
-    if (busy) {
-        Box(modifier.size(48.dp).semantics { disabled() }, androidx.compose.ui.Alignment.Center) {
-            Icon(AppSymbols.More, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.disabledOnSecondaryVariant)
+internal fun PageAction(icon: ImageVector, label: String, onClick: () -> Unit,
+    enabled: Boolean = true, modifier: Modifier = Modifier, anchor: GlassPopupAnchor? = null) {
+    val ink = MiuixTheme.colorScheme.onSurface
+    val frame = modifier.size(PageActionSize).semantics {
+        contentDescription = label
+        role = Role.Button
+        if (!enabled) disabled()
+    }.border(1.dp, ink.copy(alpha = if (enabled) .22f else .12f), CircleShape)
+    if (enabled) {
+        GlassIconButton(onClick = onClick, modifier = frame, size = PageActionSize, stroke = null,
+            backdrop = LocalPageChrome.current?.glass) {
+            val glyph = Modifier.size(PageGlyphSize)
+            Icon(icon, null, if (anchor == null) glyph else glyph.glassPopupAnchorContent(anchor), tint = ink)
         }
     } else {
-        GlassIconButton(onClick = open, modifier = modifier, size = 48.dp, backdrop = LocalPageChrome.current?.glass) {
-            Icon(AppSymbols.More, null, Modifier.size(24.dp).glassPopupAnchorContent(anchor))
-        }
+        Box(frame, Alignment.Center) { Icon(icon, null, Modifier.size(PageGlyphSize), tint = ink.copy(alpha = .38f)) }
     }
+}
+
+@Composable
+internal fun LogMenuButton(anchor: GlassPopupAnchor, busy: Boolean, expanded: Boolean, open: () -> Unit) {
+    val modifier = Modifier.glassPopupAnchor(anchor, PageActionSize / 2).semantics {
+        stateDescription = if (expanded) "已展開" else "已收合"
+    }
+    PageAction(AppSymbols.More, if (busy) "正在收集診斷" else "更多日誌操作", open, !busy, modifier, anchor)
 }
 
 internal fun logMenuEntry(busy: Boolean, share: () -> Unit, save: () -> Unit, clear: () -> Unit) =
@@ -55,18 +75,23 @@ internal fun BoxScope.LogMenu(anchor: GlassPopupAnchor, show: Boolean, busy: Boo
     share: () -> Unit, save: () -> Unit, clear: () -> Unit) {
     val entry = remember(busy, share, save, clear) { logMenuEntry(busy, share, save, clear) }
     GlassIconDropdownMenu(show = show, onDismissRequest = dismiss, anchor = anchor,
-        anchorContent = { Icon(AppSymbols.More, null, Modifier.size(24.dp)) },
+        anchorContent = { Icon(AppSymbols.More, null, Modifier.size(PageGlyphSize)) },
         entry = entry, backdrop = LocalPageChrome.current?.glass)
 }
 
 /** A custom trigger still gets Miuix's dropdown placement, Back handling and exit animation. */
 @Composable
-internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, entry: () -> DropdownEntry) {
+internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, belowStart: Boolean = false, loading: Boolean = false,
+    entry: () -> DropdownEntry) {
     val mounted = remember { mutableStateOf(false) }
     if (!open && !mounted.value) return
     val scene = LocalPageChrome.current?.glass
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    Spacer(Modifier.matchParentSize().onGloballyPositioned { bounds = it.boundsInWindow() })
+    // Miuix hides the value anchor during expansion. Anchor an empty point, not the title.
+    val anchor = if (belowStart) rememberGlassPopupAnchor() else null
+    val position = if (anchor != null) Modifier.align(Alignment.BottomStart).size(1.dp).glassPopupAnchorValue(anchor)
+        else Modifier.matchParentSize()
+    Spacer(position.onGloballyPositioned { bounds = it.boundsInWindow() })
     LaunchedEffect(open, bounds.isEmpty) { if (open && !bounds.isEmpty) mounted.value = true }
     if (!mounted.value) return
     // The Scaffold hosts this content in a different composition. Read the current
@@ -76,12 +101,24 @@ internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, entry: ()
     val items by remember { mutableStateOf(current) }.apply { if (open) value = current }
     val expanded by rememberUpdatedState(open)
     val onDismiss by rememberUpdatedState(dismiss)
+    // Block click-through immediately, but skip the placeholder on fast local reads.
+    var revealed by remember { mutableStateOf(!loading) }
+    LaunchedEffect(open, loading) {
+        if (!open && !revealed) mounted.value = false
+        else if (open && !revealed) {
+            if (loading) kotlinx.coroutines.delay(160)
+            revealed = true
+        }
+    }
     PopupLayout(visible = mounted, enableWindowDim = false, enableBackHandler = false,
         enterTransition = EnterTransition.None, exitTransition = ExitTransition.None,
         renderInRootScaffold = true, enableTouchBlocking = open) {
         Box(Modifier.fillMaxSize()) {
-            GlassDropdownPopup(entry = items, show = expanded, onDismissRequest = onDismiss,
-                anchorBounds = bounds, backdrop = scene, onDismissFinished = { mounted.value = false })
+            if (!revealed) {
+                BackHandler(enabled = expanded, onBack = onDismiss)
+                Spacer(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss))
+            } else GlassDropdownPopup(entry = items, show = expanded, onDismissRequest = onDismiss,
+                anchorBounds = bounds, anchor = anchor, backdrop = scene, onDismissFinished = { mounted.value = false })
         }
     }
 }
