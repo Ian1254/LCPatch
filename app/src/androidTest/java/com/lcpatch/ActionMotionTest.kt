@@ -41,6 +41,17 @@ class ActionMotionTest {
         ui.onNodeWithText("下載漢化").assertIsDisplayed().performClick()
         ui.onNodeWithText("下載漢化").assertDoesNotExist()
         ui.runOnIdle { assertEquals(1, downloads) }
+
+        // Closing during the next load must not flash the previous results.
+        ui.runOnIdle { loading.value = true; open.value = true }
+        ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { open.value = false; loading.value = false }
+            ui.mainClock.advanceTimeBy(48)
+            ui.onNodeWithText("下載漢化").assertDoesNotExist()
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
     }
 
     @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {

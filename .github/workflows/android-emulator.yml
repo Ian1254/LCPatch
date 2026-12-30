@@ -45,7 +45,8 @@ jobs:
           fi
           test -f "$ANDROID_AVD_HOME/rootless.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x rootless
-          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader > emulator.log 2>&1 &
+          # Keep hardware-accelerated Android UI tests on SwiftShader GLES, without Vulkan.
+          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader -feature -Vulkan > emulator.log 2>&1 &
           pid=$!
           trap 'tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; timeout 5 adb emu kill || true' EXIT
           until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do

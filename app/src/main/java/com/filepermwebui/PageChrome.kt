@@ -71,7 +71,9 @@ internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, entry: ()
     if (!mounted.value) return
     // The Scaffold hosts this content in a different composition. Read the current
     // data there even if the first frame showed only the loading placeholder.
-    val items by rememberUpdatedState(entry())
+    // Keep the last visible rows throughout collapse, even if dismissal cancels a load.
+    val current = entry()
+    val items by remember { mutableStateOf(current) }.apply { if (open) value = current }
     val expanded by rememberUpdatedState(open)
     val onDismiss by rememberUpdatedState(dismiss)
     PopupLayout(visible = mounted, enableWindowDim = false, enableBackHandler = false,
