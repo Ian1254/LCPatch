@@ -44,7 +44,8 @@ class ActionMotionTest {
                 checkContrast("${mode.value} primary", Color.White, ActionFill)
                 checkContrast("${mode.value} text action", palette.actionInk, colors.surfaceContainer)
                 checkContrast("${mode.value} log entry", colors.onSurface, colors.surface)
-                checkContrast("${mode.value} log time", LogSecondary, colors.surface)
+                checkContrast("${mode.value} log time", SecondaryInk, colors.surface)
+                checkContrast("${mode.value} disabled explanation", SecondaryInk, colors.surfaceContainer)
             }
         }
         ui.runOnIdle { mode.value = "dark" }

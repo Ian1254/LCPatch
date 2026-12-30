@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import top.yukonga.miuix.kmp.basic.CardColors
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -309,6 +310,8 @@ internal val ActionFill = Color(0xFF1B65CE)
         if (enabled) onClick { onCheckedChange(!checked); true } else disabled()
     }
     MiuixSwitchPreference(checked, onCheckedChange, title, row, summary = summary,
+        titleColor = BasicComponentDefaults.titleColor(disabledColor = SecondaryInk),
+        summaryColor = BasicComponentDefaults.summaryColor(disabledColor = SecondaryInk),
         enabled = enabled, insideMargin = PaddingValues(horizontal = preferenceInset(), vertical = 14.dp))
 }
 
@@ -600,16 +603,16 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     }
 }
 
-internal val LogSecondary: Color
+internal val SecondaryInk: Color
     @Composable get() = if (LocalSystemUiDark.current) Color(0xFFB5B5BA) else Color(0xFF606067)
 
 @Composable internal fun SystemLogGuide(total: Int, errors: Int, warnings: Int) {
     var details by remember { mutableStateOf(false) }
-    SystemArrowPreference("診斷與記錄說明", last = true, value = if (total == 0) "尚無記錄" else "共 $total 筆",
+    SystemArrowPreference("診斷與記錄說明", last = true, value = if (total == 0) "尚無記錄" else null,
         onClick = { details = true })
     if (total == 0) Text("從概觀啟動遊戲後，可在這裡查看記錄。也可從右上角匯出診斷文件。",
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 14.sp,
-        lineHeight = 22.sp, color = LogSecondary)
+        lineHeight = 22.sp, color = SecondaryInk)
     if(details) SystemModal("診斷與記錄說明",{details=false}) {
         Column(Modifier.padding(horizontal=24.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("分享或儲存時會重新收集遊戲相關系統記錄。文件會標示每項資料是否取得、逾時或權限不足；沒有模組事件時也可以匯出。",fontSize=14.sp,lineHeight=22.sp)
@@ -657,8 +660,9 @@ internal fun LazyListScope.logPage(events: List<LogEvent>, expandedDays: List<St
                 insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 endActions = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${group.events.size} 筆", fontSize = 13.sp, color = LogSecondary)
-                        Icon(AppSymbols.Chevron, null, Modifier.size(16.dp).graphicsLayer { rotationZ = if (expanded) 90f else 0f },
+                        Text("${group.events.size} 筆", fontSize = 13.sp, color = SecondaryInk)
+                        // Match ArrowPreference's 10 dp optical slot, not the icon's square canvas.
+                        Icon(AppSymbols.Chevron, null, Modifier.width(10.dp).requiredSize(16.dp).graphicsLayer { rotationZ = if (expanded) 90f else 0f },
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                 }
@@ -686,7 +690,7 @@ internal fun LazyListScope.logPage(events: List<LogEvent>, expandedDays: List<St
     BasicComponent(onClick = { details = true }, role = Role.Button, onClickLabel = "查看詳情",
         insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         Text(if (level == null) time else "$time · $level", fontSize = 13.sp, lineHeight = 18.sp,
-            color = if (level == null) LogSecondary else ink)
+            color = if (level == null) SecondaryInk else ink)
         Text(event.message, fontSize = 14.sp, lineHeight = 22.sp, color = MiuixTheme.colorScheme.onSurface,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
@@ -790,9 +794,9 @@ internal fun packMenuEntry(packs: List<DownloadedTranslation>, loading: Boolean,
 internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, activeName: String, activeVersion: String?): Boolean =
     (activePath?.let { it == pack.path } ?: (pack.name == activeName)) && pack.version != null && pack.version == activeVersion
 
-@Composable internal fun SystemQuickActions(onDownload: () -> Unit, onDownloaded: () -> Unit) {
+@Composable internal fun SystemQuickActions(onDownload: (() -> Unit)?, onDownloaded: () -> Unit) {
     SystemCard {
-        SystemArrowPreference("下載漢化", onClick = onDownload)
+        if (onDownload != null) SystemArrowPreference("下載漢化", onClick = onDownload)
         SystemArrowPreference("已下載漢化", last=true,onClick = onDownloaded)
     }
 }

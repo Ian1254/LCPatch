@@ -67,6 +67,9 @@ jobs:
           for page in logs display settings about styles; do
             adb exec-out run-as com.lcpatch cat "cache/navigation-$page.png" > "navigation-$page.png"
           done
+          if adb shell run-as com.lcpatch test -f cache/navigation-expanded.png; then
+            adb exec-out run-as com.lcpatch cat cache/navigation-expanded.png > navigation-expanded.png
+          fi
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
             sleep 4

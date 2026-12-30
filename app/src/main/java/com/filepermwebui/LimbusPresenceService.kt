@@ -41,14 +41,14 @@ internal fun presenceSummary(
         PresenceStatus.ACCEPTED -> "Discord 已接受遊戲狀態分享"
         PresenceStatus.GAME_TIMEOUT -> "未偵測到遊戲，請從 LCPatch 再試一次"
         PresenceStatus.TIMED_OUT -> "連線逾時，請從 LCPatch 重新啟動遊戲"
-        PresenceStatus.FAILED -> "分享失敗，請檢查 Discord 登入狀態與 LCPatch 授權"
+        PresenceStatus.FAILED -> "分享失敗，請確認 Discord 已登入，並檢查 Root 或 Stellar 授權"
         PresenceStatus.STOPPED -> "已停止分享，下次從 LCPatch 啟動遊戲時恢復"
     }
 }
 
 private class DiscordTimeout : IllegalStateException("Discord 回應逾時")
 
-// Launches, service commands and SDK callbacks are serialized on the main thread.
+// Session changes run on the main thread; Binder callbacks only update their own request.
 internal class PresenceSessions {
     private val state = MutableStateFlow(PresenceStatus.IDLE)
     val status: StateFlow<PresenceStatus> = state.asStateFlow()

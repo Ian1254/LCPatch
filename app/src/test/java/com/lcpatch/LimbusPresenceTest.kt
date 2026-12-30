@@ -22,7 +22,7 @@ class LimbusPresenceTest {
         val activity = args.getJSONObject("activity")
         assertEquals("SET_ACTIVITY", frame.getString("cmd"))
         assertEquals(73, args.getInt("pid"))
-        assertEquals(setOf("type", "name", "timestamps"), activity.keySet())
+        assertEquals(setOf("type", "name", "timestamps"), activity.keys().asSequence().toSet())
         assertEquals(0, activity.getInt("type"))
         assertEquals("Limbus Company", activity.getString("name"))
         assertEquals(1798635134042L, activity.getJSONObject("timestamps").getLong("start"))
@@ -162,6 +162,7 @@ class LimbusPresenceTest {
         }
         assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertEquals(0, rpc.polls)
+        assertEquals(1, rpc.clears)
         assertEquals(PresenceStatus.FAILED, sessions.status.value)
     }
 

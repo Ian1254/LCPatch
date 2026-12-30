@@ -1429,7 +1429,8 @@ class MainActivity : ComponentActivity() {
             if (rootMode) runtimeInspection.version ?: activeVersion else activeVersion, loadReady, checkingRuntime)
         item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
-        item { SystemQuickActions(onDownload, onDownloaded) }
+        // Without the game, the primary action already opens the download page.
+        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded) }
         item { SystemSectionLabel("運作狀態") }
         item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction) }
 

@@ -70,6 +70,16 @@ class NavigationGestureTest {
         tab("日誌").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsDisplayed()
         capture(activity, "navigation-logs")
+        val dates = ui.onAllNodes(hasStateDescription("已收合") and
+            SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        if (dates.fetchSemanticsNodes().isNotEmpty()) {
+            dates[0].performClick()
+            val expanded = ui.onNode(hasStateDescription("已展開") and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            expanded.assertIsDisplayed()
+            capture(activity, "navigation-expanded")
+            expanded.performClick()
+        }
         tab("設定").performClick()
         ui.onNodeWithText("運作模式").assertIsDisplayed()
         ui.onRoot().performTouchInput { swipeRight() }
@@ -125,7 +135,7 @@ class NavigationGestureTest {
         val anchor = trigger.getUnclippedBoundsInRoot()
         val activate = checkNotNull(trigger.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         trigger.performClick()
-        // The background shortcut may be off-screen. Only popup items are selectable.
+        // Only popup items are selectable.
         val option = hasText("下載漢化") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
         try {
             ui.waitUntil(6000) { ui.onAllNodes(option).fetchSemanticsNodes().isNotEmpty() }
