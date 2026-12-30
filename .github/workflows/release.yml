@@ -149,6 +149,7 @@ jobs:
             if [[ "$RELEASE_TAG" == "v1.2.7-beta.3" && "$OLD_TAG" == "v1.2.7-beta.2" ]]; then continue; fi
             if [[ "$RELEASE_TAG" == "v1.2.7-beta.4" && ( "$OLD_TAG" == "v1.2.7-beta.2" || "$OLD_TAG" == "v1.2.7-beta.3" ) ]]; then continue; fi
             if [[ "$RELEASE_TAG" == "v1.2.7-beta.5" && ( "$OLD_TAG" == "v1.2.7-beta.2" || "$OLD_TAG" == "v1.2.7-beta.3" || "$OLD_TAG" == "v1.2.7-beta.4" ) ]]; then continue; fi
+            if [[ "$RELEASE_TAG" == "v1.2.7-beta.6" && "$OLD_TAG" == v1.2.7-beta.[2-5] ]]; then continue; fi
             echo "Removing old prerelease $OLD_TAG"
             gh release delete "$OLD_TAG" --cleanup-tag --yes
           done
