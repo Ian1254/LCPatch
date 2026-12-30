@@ -1071,7 +1071,13 @@ class MainActivity : ComponentActivity() {
                                 onLaunch = launchSelectedGame,
                                 loadReady = stellarStatus == "已授權",
                                 workProgress = applyProgress,
-                                onChoosePack = { packMenuLoading = true; packMenuOpen = true },
+                                onChoosePack = {
+                                    // A focused trigger may receive Enter again while its popup is open.
+                                    if (!packMenuOpen) {
+                                        packMenuLoading = true
+                                        packMenuOpen = true
+                                    }
+                                },
                                 selectedPack = if(!rootMode) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
                                 hasPackUpdate = catalog.any {
                                     safePackName(it.name) == activeName &&

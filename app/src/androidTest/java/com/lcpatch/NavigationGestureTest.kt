@@ -3,6 +3,7 @@ package com.lcpatch
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -104,7 +105,9 @@ class NavigationGestureTest {
     }
 
     @Test fun packDropdownAndInnerPageBackReturnToOverview() = withNavigation("floating", blur = true) {
-        ui.onNodeWithText("選擇漢化包").assertIsEnabled().performClick()
+        val trigger = ui.onNodeWithText("選擇漢化包").assertIsEnabled()
+        val activate = checkNotNull(trigger.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        trigger.performClick()
         // The background shortcut may be off-screen. Only popup items are selectable.
         val option = hasText("下載漢化") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
         try {
@@ -112,6 +115,10 @@ class NavigationGestureTest {
         } catch (timeout: ComposeTimeoutException) {
             throw AssertionError("Missing download menu item: ${ui.onRoot().printToString()}", timeout)
         }
+        ui.onNode(option).assertIsDisplayed()
+        // Repeated keyboard/accessibility activation must not restart the loading state.
+        ui.runOnIdle { activate() }
+        ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
         ui.onNode(option).assertIsDisplayed().performClick()
         ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         tab("概觀").assertIsSelected()
