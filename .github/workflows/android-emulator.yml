@@ -34,12 +34,13 @@ jobs:
       - name: Run Android 15 tests
         run: |
           set -euo pipefail
-          sdkmanager 'emulator' 'system-images;android-35;google_apis;x86_64'
+          image='system-images;android-35;default;x86_64'
+          sdkmanager 'emulator' "$image"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
           mkdir -p "$ANDROID_AVD_HOME"
-          avdmanager create avd -f -n rootless -p "$ANDROID_AVD_HOME/rootless.avd" -k 'system-images;android-35;google_apis;x86_64' <<< no
+          avdmanager create avd -f -n rootless -p "$ANDROID_AVD_HOME/rootless.avd" -k "$image" <<< no
           if [ ! -f "$ANDROID_AVD_HOME/rootless.ini" ]; then
             printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/rootless.avd" > "$ANDROID_AVD_HOME/rootless.ini"
           fi
@@ -49,7 +50,17 @@ jobs:
           free -h
           "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 3072 -gpu swiftshader -feature -Vulkan > emulator.log 2>&1 &
           pid=$!
-          trap 'free -h; adb devices; ps -p "$pid" -o stat,rss,etime || true; tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; timeout 5 adb emu kill || true' EXIT
+          cleanup() {
+            free -h; adb devices; tail -10 emulator.log
+            if ! ps -p "$pid" -o stat,rss,etime; then
+              wait "$pid" || echo "Emulator exit: $?"
+              sudo dmesg | grep -Ei 'out of memory|killed process|segfault' | tail -8 || true
+            else
+              timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true
+              timeout 5 adb emu kill || true
+            fi
+          }
+          trap cleanup EXIT
           until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
             kill -0 "$pid"
             test "$SECONDS" -lt 300
@@ -61,28 +72,38 @@ jobs:
           adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb logcat -s AndroidRuntime:E TestRunner:I ActivityManager:W > test-runner.log 2>&1 &
           runner=com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner
-          timeout 300 adb shell am instrument -w -e captureNavigation true "$runner" | tee tests.txt
+          # Keep the compatibility renderer in its own process and collect the
+          # main suite before loading it. Both runs are required.
+          compat='com.lcpatch.NavigationGestureTest#compatibleFloatingBarSupportsClicks'
+          timeout 300 adb shell am instrument -w -e captureNavigation true -e notClass "$compat" "$runner" | tee tests.txt
           # Keep partial screenshots for diagnosis even if an assertion failed. ADB can
           # briefly go offline at instrumentation teardown; never retry the tests here.
           screenshot() {
             local dest="${2:-$1}.png"
             timeout 20 adb wait-for-device && timeout 15 adb exec-out run-as com.lcpatch cat "cache/$1.png" > "$dest" && file "$dest" | grep -q 'PNG image'
           }
-          pages=(menu download logs display settings about styles library translation options update channel device standard haze highlights notes theme batch)
+          pages=(menu download logs display settings about styles library translation options update channel device standard highlights notes theme batch)
           screenshot navigation || screenshot navigation
           for page in "${pages[@]}"; do
             screenshot "navigation-$page" || screenshot "navigation-$page" || echo "Missing: $page"
           done
-          if adb shell run-as com.lcpatch test -f cache/navigation-expanded.png; then screenshot navigation-expanded; fi
-          for scene in hold cancel switch open dismiss back compatible plain; do
-            count=8
-            case "$scene" in hold) count=5;; switch|back) count=12;; esac
+          if adb shell run-as com.lcpatch ls cache/navigation-expanded.png >/dev/null 2>&1; then screenshot navigation-expanded; fi
+          frames() {
+            local scene="$1" count=8
+            case "$scene" in hold) count=5;; switch|back) count=12;; *-float|*-rest) count=9;; esac
             for frame in $(seq -f '%02g' 0 "$count") end; do
               screenshot "navigation-$scene-$frame" || screenshot "navigation-$scene-$frame"
             done
+          }
+          for scene in light-float light-rest dark-float dark-rest hold cancel switch open dismiss back plain; do
+            frames "$scene"
           done
           grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
           for page in "${pages[@]}"; do file "navigation-$page.png" | grep -q 'PNG image'; done
+          timeout 120 adb shell am instrument -w -e captureNavigation true -e class "$compat" "$runner" | tee compatible-tests.txt
+          grep -Eq '^OK \(1 test\)' compatible-tests.txt
+          screenshot navigation-haze || screenshot navigation-haze
+          frames compatible
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
             sleep 4
@@ -105,6 +126,7 @@ jobs:
           name: rootless-emulator
           path: |
             tests.txt
+            compatible-tests.txt
             dark-tests.txt
             navigation*.png
             test-runner.log

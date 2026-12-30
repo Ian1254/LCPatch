@@ -213,12 +213,14 @@ internal val ActionFill = Color(0xFF1B65CE)
                 if (showBack) PageAction(AppSymbols.Back, "返回", onBack)
             })
     } else {
-        TintedBar(null, hazeState = chrome?.haze) {
-            top.yukonga.miuix.kmp.basic.SmallTopAppBar(title=title,color=Color.Transparent, actions=actions,
-                scrollBehavior=scrollBehavior?:top.yukonga.miuix.kmp.basic.MiuixScrollBehavior(),
-                navigationIcon={
-                    if (showBack) PageAction(AppSymbols.Back, "返回", onBack)
-                })
+        CompositionLocalProvider(LocalActionScrolled provides scrolled) {
+            TintedBar(null, hazeState = chrome?.haze) {
+                top.yukonga.miuix.kmp.basic.SmallTopAppBar(title=title,color=Color.Transparent, actions=actions,
+                    scrollBehavior=scrollBehavior?:top.yukonga.miuix.kmp.basic.MiuixScrollBehavior(),
+                    navigationIcon={
+                        if (showBack) PageAction(AppSymbols.Back, "返回", onBack)
+                    })
+            }
         }
     }
 }

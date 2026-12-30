@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,6 +105,7 @@ internal fun TopLevelProgressiveBar(
     pageTitles: List<String>,
     pagePosition: Float,
     collapseFraction: Float = 1f,
+    scrolled: Boolean = false,
     actions: @Composable () -> Unit = {}
 ) {
     val hyper = true
@@ -135,7 +137,9 @@ internal fun TopLevelProgressiveBar(
                         color=MiuixTheme.colorScheme.onSurface,fontSize=26.sp,lineHeight=titleLine,fontWeight=FontWeight.Bold)
                 }
             }
-            Box(contentAlignment=Alignment.Center) {actions()}
+            Box(contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalActionScrolled provides scrolled) { actions() }
+            }
         }
     }
 }

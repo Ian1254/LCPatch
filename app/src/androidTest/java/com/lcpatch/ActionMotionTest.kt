@@ -1,9 +1,16 @@
 package com.lcpatch
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -127,6 +134,51 @@ class ActionMotionTest {
         ui.onNodeWithText(days.first().label).performClick()
         ui.onNodeWithText("完成下載").assertDoesNotExist()
         ui.onNodeWithText("套用失敗").assertIsDisplayed()
+    }
+
+    @Test fun logButtonFloatsOnlyWhenContentScrollsUnderIt() {
+        val list = LazyListState()
+        val theme = mutableStateOf("light")
+        val events = List(20) { LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載 ${20 - it}", "") }
+        val day = groupLogEventsByDate(events, java.time.ZoneId.systemDefault()).single().label
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, theme.value) {
+                val layer = rememberBarBackdrop()
+                val anchor = rememberGlassPopupAnchor()
+                CompositionLocalProvider(LocalPageChrome provides PageChrome(layer, null)) {
+                    SystemCanvas {
+                        LazyColumn(Modifier.fillMaxSize().then(if (layer == null) Modifier else Modifier.layerBackdrop(layer))
+                            .background(MiuixTheme.colorScheme.surface), state = list,
+                            contentPadding = PaddingValues(start = PageGap, top = 92.dp, end = PageGap)) {
+                            logPage(events, listOf(day)) {}
+                        }
+                        TopLevelProgressiveBar(layer, pageTitles = listOf("日誌"), pagePosition = 0f,
+                            scrolled = list.canScrollBackward) { LogMenuButton(anchor, false, false) {} }
+                    }
+                }
+            }
+        }
+        val button = ui.onNodeWithContentDescription("更多日誌操作")
+        val bounds = button.getUnclippedBoundsInRoot()
+        for (mode in listOf("light", "dark")) {
+            ui.runOnIdle { theme.value = mode }
+            for (enter in listOf(true, false)) {
+                val name = "navigation-$mode-" + if (enter) "float" else "rest"
+                ui.waitForIdle()
+                ui.mainClock.autoAdvance = false
+                try {
+                    ui.onRoot().capturePage("$name-00")
+                    ui.runOnUiThread { list.requestScrollToItem(if (enter) 2 else 0) }
+                    for (i in 1..9) {
+                        ui.mainClock.advanceTimeBy(48)
+                        ui.onRoot().capturePage("$name-0$i")
+                    }
+                } finally { ui.mainClock.autoAdvance = true }
+                ui.runOnIdle { assertEquals(enter, list.canScrollBackward) }
+                assertEquals(bounds, button.assertIsDisplayed().getUnclippedBoundsInRoot())
+                ui.onRoot().capturePage("$name-end")
+            }
+        }
     }
 
     @Test fun updateNotesKeepEmphasisAndThreeHighlights() {

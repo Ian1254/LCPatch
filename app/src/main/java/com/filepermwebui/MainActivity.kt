@@ -1304,7 +1304,7 @@ class MainActivity : ComponentActivity() {
                                 (titleList.firstVisibleItemScrollOffset / with(LocalDensity.current) { 64.dp.toPx() }).coerceIn(0f, 1f)
                             TopLevelProgressiveBar(backdrop = activeBarBackdrop, hazeState = activeHazeState,
                                 pageTitles = topPages.map { if (it == OVERVIEW) "LCPatch" else pageTitle(it) }, pagePosition = pagePosition,
-                                collapseFraction = collapse,
+                                collapseFraction = collapse, scrolled = titleList.canScrollBackward,
                                 actions={ if(page==LOGS) LogMenuButton(logAnchor, diagnosticBusy, logMenu) { logMenu = true } })
                         } else {
                                 SystemInnerTopBar(if(visiblePage==DOWNLOADED && packDeleteMode) "${packDeleteSelection.size} 項" else visibleTitle,
