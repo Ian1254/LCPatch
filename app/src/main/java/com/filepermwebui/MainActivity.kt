@@ -337,7 +337,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
-            if (pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
+            if (pagerState.isScrollInProgress || pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.springAnimateToPage(topNavigationTarget)
             }
         }
@@ -658,7 +658,7 @@ class MainActivity : ComponentActivity() {
             val topIndex = topPages.indexOf(target)
             if (topIndex >= 0) {
                 val pagerSettledAtTarget =
-                    pagerState.settledPage == topIndex &&
+                    !pagerState.isScrollInProgress && pagerState.settledPage == topIndex &&
                         pagerState.currentPageOffsetFraction == 0f
                 if (
                     topIndex == topNavigationTarget &&
@@ -1250,7 +1250,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        SystemMaterialScope(blurEnabled) {
+        SystemCanvas {
             AnimatedContent(
                 targetState = shellTarget,
                 modifier = Modifier.fillMaxSize(),
@@ -1289,7 +1289,7 @@ class MainActivity : ComponentActivity() {
             val logAnchor = rememberGlassPopupAnchor()
             var logMenu by remember(page) { mutableStateOf(false) }
             CompositionLocalProvider(LocalPageChrome provides chrome) {
-            SystemMaterialScope(blurEnabled) {
+            SystemCanvas {
                 Scaffold(
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),

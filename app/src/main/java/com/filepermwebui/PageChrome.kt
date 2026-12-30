@@ -40,11 +40,7 @@ internal fun LogMenuButton(anchor: GlassPopupAnchor, busy: Boolean, expanded: Bo
     }
 }
 
-// Host both menu levels above the Scaffold, never inside the bar or the capture layer.
-@Composable
-internal fun BoxScope.LogMenu(anchor: GlassPopupAnchor, show: Boolean, busy: Boolean, dismiss: () -> Unit,
-    share: () -> Unit, save: () -> Unit, clear: () -> Unit) {
-    val entry = remember(busy, share, save, clear) {
+internal fun logMenuEntry(busy: Boolean, share: () -> Unit, save: () -> Unit, clear: () -> Unit) =
         DropdownEntry(listOf(
             DropdownItem("匯出診斷文件", enabled = !busy, children = listOf(
                 DropdownItem("分享診斷文件", enabled = !busy, onClick = share),
@@ -52,7 +48,12 @@ internal fun BoxScope.LogMenu(anchor: GlassPopupAnchor, show: Boolean, busy: Boo
             )),
             DropdownItem("清除日誌", enabled = !busy, onClick = clear)
         ))
-    }
+
+// Host both menu levels above the Scaffold, never inside the bar or the capture layer.
+@Composable
+internal fun BoxScope.LogMenu(anchor: GlassPopupAnchor, show: Boolean, busy: Boolean, dismiss: () -> Unit,
+    share: () -> Unit, save: () -> Unit, clear: () -> Unit) {
+    val entry = remember(busy, share, save, clear) { logMenuEntry(busy, share, save, clear) }
     GlassIconDropdownMenu(show = show, onDismissRequest = dismiss, anchor = anchor,
         anchorContent = { Icon(AppSymbols.More, null, Modifier.size(24.dp)) },
         entry = entry, backdrop = LocalPageChrome.current?.glass)

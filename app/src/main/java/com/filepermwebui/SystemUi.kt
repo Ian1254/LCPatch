@@ -1,7 +1,7 @@
 package com.lcpatch
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.GameConsole
 import top.yukonga.miuix.kmp.icon.symbol.More
@@ -32,8 +32,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -72,8 +71,6 @@ import top.yukonga.miuix.kmp.basic.ProgressIndicatorDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import dev.chrisbanes.haze.HazeState
@@ -82,10 +79,8 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.path
+import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
@@ -103,7 +98,6 @@ import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
-import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.preference.ArrowPreference as MiuixArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference as MiuixSwitchPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference as MiuixDropdownPreference
@@ -117,6 +111,7 @@ internal object AppSymbols {
     val Logs by lazy { MiuixIcons.Symbol.Document.toImageVector() }
     val Settings by lazy { MiuixIcons.Symbol.Settings.toImageVector() }
     val Back by lazy { MiuixIcons.Symbol.Back.toImageVector() }
+    val Down by lazy { MiuixIcons.Symbol.ArrowDown.toImageVector() }
     val More by lazy { MiuixIcons.Symbol.More.toImageVector() }
     val Mods by lazy { MiuixIcons.Symbol.GameConsole.toImageVector() }
     val Delete by lazy { MiuixIcons.Symbol.Delete.toImageVector() }
@@ -155,15 +150,8 @@ internal data class SystemSurfacePalette(val menu: Color,val sheet: Color,val do
     }
 }
 
-internal val LocalSystemPanelBackdrop = staticCompositionLocalOf<Backdrop?> { null }
-internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
-
 @Composable private fun SystemWindowSurface(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface)) { content() }
-}
-
-@Composable internal fun SystemMaterialScope(enabled: Boolean, content: @Composable BoxScope.() -> Unit) {
-    CompositionLocalProvider(LocalSystemMaterialEnabled provides enabled) { SystemCanvas(content) }
 }
 
 @Composable internal fun systemPageGutter(): Dp {
@@ -220,64 +208,30 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
 }
 
 @Composable internal fun SystemSectionLabel(text: String) {
-    Text(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp, lineHeight = 18.sp)
+    SmallTitle(text, insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+        textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary)
 }
 
-@Composable internal fun SystemGlyphTile(glyph: SystemGlyph, modifier: Modifier = Modifier) {
-    val ink = when (glyph) {
-        SystemGlyph.Language, SystemGlyph.Font -> Color(0xFF8064D8)
-        SystemGlyph.Appearance -> Color(0xFFC76B94)
-        SystemGlyph.Sync, SystemGlyph.Shield -> Color(0xFF2E9C82)
-        SystemGlyph.Info -> Color(0xFF7D8796)
-        else -> Color(0xFF518BDB)
-    }
-    val soft = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-    Box(modifier.size(30.dp).background(if (soft) ink else Color.Transparent,
-        RoundedCornerShape(if (soft) 9.dp else 10.dp)), contentAlignment = Alignment.Center) {
-        Icon(glyph.vector(), null, Modifier.size(if (soft) 19.dp else 24.dp), tint = if (soft) Color.White else MiuixTheme.colorScheme.onSurface)
-    }
-}
+@Composable private fun preferenceInset() = (16.dp - LocalCardInset.current).coerceAtLeast(0.dp)
 
-@Composable private fun PreferenceRow(title: String, summary: String?, value: String?, modifier: Modifier,
-    enabled: Boolean, trailing: @Composable () -> Unit, action: Modifier, last: Boolean = false) {
-    val inset = (16.dp - LocalCardInset.current).coerceAtLeast(0.dp)
-    val glyph: SystemGlyph? = null
+@Composable private fun Modifier.preferenceDivider(last: Boolean): Modifier {
+    if (last || !LocalGrouped.current) return this
+    val inset = preferenceInset()
     val divider = MiuixTheme.colorScheme.dividerLine
-    val grouped = LocalGrouped.current
-    val soft = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-    Row(modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f).then(action)
-        .drawBehind {
-            if (grouped && soft && !last) {
-                val left = inset.toPx() + if (glyph != null) 44.dp.toPx() else 0f
-                drawLine(divider, Offset(left, size.height - 0.5f), Offset(size.width - inset.toPx(), size.height - 0.5f), 0.5.dp.toPx())
-            }
-        }.heightIn(min = 56.dp).padding(horizontal = inset, vertical = if (soft) 14.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (glyph != null) { SystemGlyphTile(glyph); Spacer(Modifier.width(13.dp)) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = if (soft) FontWeight.Normal else FontWeight.Medium)
-            if (!summary.isNullOrBlank()) Text(summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontSize = if (soft) 12.sp else 13.sp, lineHeight = 18.sp)
-        }
-        if (value != null) {
-            Text(value, Modifier.padding(start = 12.dp).widthIn(max = 124.dp), fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(8.dp)); trailing()
+    return drawBehind {
+        drawLine(divider, Offset(inset.toPx(), size.height - .5f), Offset(size.width - inset.toPx(), size.height - .5f), .5.dp.toPx())
     }
 }
 
 @Composable internal fun SystemArrowPreference(title: String, summary: String? = null, modifier: Modifier = Modifier,
     enabled: Boolean = true, value: String? = null, last: Boolean = false, authorization: Boolean? = null, onClick: () -> Unit) {
-    PreferenceRow(title,summary,value,modifier,enabled,
-        trailing={
-            if(authorization != null) {
-                SystemStatusLabel(if(authorization) "已授權" else "未授權", authorization)
-                Spacer(Modifier.width(8.dp))
-            }
-            Icon(SystemGlyph.Chevron.vector(),null,Modifier.size(18.dp),tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        },
-        action=Modifier.clickable(enabled=enabled,role=Role.Button,onClick=onClick),last=last)
+    MiuixArrowPreference(title = title, summary = summary, modifier = modifier.preferenceDivider(last),
+        enabled = enabled, onClick = onClick, insideMargin = PaddingValues(horizontal = preferenceInset(), vertical = 14.dp),
+        endActions = {
+            if (value != null) Text(value, Modifier.widthIn(max = 124.dp), fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (authorization != null) SystemStatusLabel(if (authorization) "已授權" else "未授權", authorization)
+        })
 }
 
 /** Text conveys the state; the matching glyph is decorative for accessibility. */
@@ -329,14 +283,10 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
     }
 }
 
-@Composable internal fun SystemToggle(checked: Boolean, enabled: Boolean = true) {
-    MiuixSwitch(checked=checked,onCheckedChange=null,enabled=enabled,modifier=Modifier.clearAndSetSemantics {})
-}
-
 @Composable internal fun SystemSwitchPreference(title: String, summary: String? = null, modifier: Modifier = Modifier,
     enabled: Boolean = true, checked: Boolean, last: Boolean = false, onCheckedChange: (Boolean) -> Unit) {
-    PreferenceRow(title,summary,null,modifier,enabled,trailing={ SystemToggle(checked,enabled) },
-        action=Modifier.toggleable(checked,enabled=enabled,role=Role.Switch,onValueChange=onCheckedChange),last=last)
+    MiuixSwitchPreference(checked, onCheckedChange, title, modifier.preferenceDivider(last), summary = summary,
+        enabled = enabled, insideMargin = PaddingValues(horizontal = preferenceInset(), vertical = 14.dp))
 }
 
 @Composable internal fun SystemButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -345,12 +295,9 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
 }
 
 @Composable internal fun SystemSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val palette=systemSurfacePalette()
-    val shape=RoundedCornerShape(16.dp)
-    Box(modifier.heightIn(min=50.dp).clip(shape).background(palette.secondaryButton)
-        .clickable(enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=16.dp,vertical=12.dp),Alignment.Center) {
-        Text(text,fontSize=16.sp,lineHeight=24.sp,color=MiuixTheme.colorScheme.onSurface.copy(alpha=if(enabled) 1f else .38f))
-    }
+    MiuixTextButton(text, onClick, modifier, enabled, cornerRadius = 16.dp, minHeight = 50.dp,
+        colors = ButtonDefaults.textButtonColors(color = systemSurfacePalette().secondaryButton,
+            textColor = MiuixTheme.colorScheme.onSurface))
 }
 
 @Composable internal fun SystemTextButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -360,17 +307,38 @@ internal val LocalSystemMaterialEnabled = staticCompositionLocalOf { true }
         colors = ButtonDefaults.textButtonColors(Color.Transparent, Color.Transparent, ink, ink.copy(alpha = .38f)))
 }
 
+// Dialog content remains mounted during exit. Only the first decision is binding.
+internal class ModalDecision {
+    var shown by mutableStateOf(true)
+        private set
+    private var pending: (() -> Unit)? = null
+
+    fun choose(action: () -> Unit) {
+        if (!shown) return
+        shown = false
+        pending = action
+    }
+
+    fun finish() {
+        val action = pending ?: return
+        pending = null
+        action()
+    }
+}
+
+private val LocalModalDecision = staticCompositionLocalOf<ModalDecision> { error("Missing SystemModal") }
 private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 @Composable internal fun SystemModal(title: String, onDismiss: () -> Unit, alert: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
-    var shown by remember { mutableStateOf(true) }
+    val decision = remember { ModalDecision() }
+    val shown = decision.shown
     val latestDismiss by rememberUpdatedState(onDismiss)
     val chrome = LocalPageChrome.current
-    val close = remember { { shown = false } }
-    val finished = remember { { if (!shown) latestDismiss() } }
+    val close = remember { { decision.choose { latestDismiss() } } }
+    val finished = remember { decision::finish }
     val body: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalSystemModalClose provides close) {
+        CompositionLocalProvider(LocalSystemModalClose provides close, LocalModalDecision provides decision) {
             Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .78f)
                 .verticalScroll(rememberScrollState()), content = content)
         }
@@ -405,11 +373,12 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
 
 @Composable internal fun SystemConfirmDialog(title: String, message: String, confirm: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     SystemModal(title, onDismiss, alert = true) {
+        val decision = LocalModalDecision.current
         Text(message, Modifier.padding(horizontal = 24.dp, vertical = 10.dp), fontSize = 14.sp, lineHeight = 22.sp,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SystemSecondaryButton("取消", LocalSystemModalClose.current ?: onDismiss, Modifier.weight(1f))
-            SystemButton(onConfirm, Modifier.weight(1f)) { Text(confirm, fontSize = 16.sp) }
+            SystemButton({ decision.choose(onConfirm) }, Modifier.weight(1f)) { Text(confirm, fontSize = 16.sp) }
         }
     }
 }
@@ -419,12 +388,11 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     onDismiss: (Boolean) -> Unit, onUpdate: (Boolean) -> Unit
 ) {
     var suppress by remember(release.version) { mutableStateOf(false) }
-    var updateSelected by remember(release.version) { mutableStateOf(false) }
-    val finish = { if (updateSelected) onUpdate(suppress) else onDismiss(suppress) }
-    SystemModal("應用程式更新", onDismiss = finish) {
-        val close = LocalSystemModalClose.current ?: finish
+    SystemModal("應用程式更新", onDismiss = { onDismiss(suppress) }) {
+        val decision = LocalModalDecision.current
         SystemAppUpdatePromptContent(currentVersion, release.version, channel, release.notes,
-            suppress, { suppress = it }, close, { updateSelected = true; close() })
+            suppress, { if (decision.shown) suppress = it }, checkNotNull(LocalSystemModalClose.current),
+            { decision.choose { onUpdate(suppress) } })
     }
 }
 
@@ -472,9 +440,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
                 .toggleable(suppress, role = Role.Checkbox, onValueChange = onSuppress),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(Modifier.size(20.dp).border(1.5.dp, if (suppress) primary else outline, CircleShape), Alignment.Center) {
-                if (suppress) Box(Modifier.size(10.dp).background(primary, CircleShape))
-            }
+            Checkbox(suppress, null, Modifier.clearAndSetSemantics {})
             Text("不再顯示", fontSize = 14.sp, lineHeight = 20.sp)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -484,31 +450,9 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     }
 }
 
-@Composable internal fun SystemSheetSurface(title: String, modifier: Modifier = Modifier, alert: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit) {
-    val palette=systemSurfacePalette()
-    val available=LocalConfiguration.current.screenHeightDp.dp*.88f
-    val shape=RoundedCornerShape(36.dp)
-    val scene=LocalSystemPanelBackdrop.current.takeIf { LocalSystemMaterialEnabled.current && android.os.Build.VERSION.SDK_INT>=31 }
-    val glass=if(scene!=null) Modifier.drawBackdrop(scene,shape={shape},effects={ blur(24.dp.toPx()) }) else Modifier
-    Column(modifier.widthIn(max=480.dp).fillMaxWidth().heightIn(max=available)
-        .shadow(20.dp,shape).clip(shape).then(glass)
-        .background(palette.sheet.copy(alpha=if(scene!=null) .92f else 1f))
-        .clickable(indication=null,interactionSource=remember { MutableInteractionSource() }) { }) {
-        Text(title,Modifier.fillMaxWidth().padding(start=24.dp,end=24.dp,top=28.dp,bottom=16.dp),
-            fontSize=20.sp,lineHeight=28.sp,fontWeight=FontWeight.SemiBold)
-        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(bottom=12.dp),content=content)
-    }
-}
-
 @Composable internal fun SystemDropdownPreference(title: String, items: List<String>, selectedIndex: Int,
     onSelectedIndexChange: (Int) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, summary: String? = null, last: Boolean = false) {
-    val divider=MiuixTheme.colorScheme.dividerLine
-    val grouped=LocalGrouped.current
-    val inset=(16.dp-LocalCardInset.current).coerceAtLeast(0.dp)
-    val row = modifier.drawBehind {
-        if(grouped && !last) drawLine(divider,Offset(inset.toPx(),size.height-.5f),Offset(size.width-inset.toPx(),size.height-.5f),.5.dp.toPx())
-    }
+    val row = modifier.preferenceDivider(last)
     val scene = LocalPageChrome.current?.glass
     if (scene != null) GlassDropdownPreference(onSelectedIndexChange, items, selectedIndex, title, scene,
         modifier = row, enabled = enabled, summary = summary)
@@ -519,22 +463,15 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
 @Composable internal fun SystemBottomNavigation(index: Int, labels: List<String>, icons: List<ImageVector>, floating: Boolean,
     backdrop: Backdrop? = null, hazeState: HazeState? = null, targetIndex: Int = index, onSelected: (Int) -> Unit) {
     if(!floating) { SystemStandardBottomNavigation(targetIndex,labels,icons,onSelected,backdrop,hazeState); return }
-    val hyper = true
     val dark = LocalSystemUiDark.current
     val density = LocalDensity.current
     val large = density.fontScale > 1.4f
-    val labelHeight = with(density) { (if (hyper) 14.sp else 12.sp).toDp() }
-    val barHeight = if (hyper) maxOf(54.dp, 40.dp+labelHeight*(if (large) 2 else 1)) else if (large) 72.dp else 56.dp
-    val vertical = if (hyper) 3.dp else 4.dp
-    val itemHeight = barHeight-vertical*2
-    val horizontal = if (hyper) 3.dp else 12.dp
-    val gap = if (hyper) (-10).dp else 8.dp
-    val preferredWidth = if (hyper) (labels.size*88-(labels.size-1)*10+6).dp else (labels.size*70+24+(labels.size-1)*8).dp
-    val shape = if (floating) CircleShape else RoundedCornerShape(0.dp)
-    val hazeStyle = remember(hyper) { HazeBlurStyle { blurRadius(if (hyper) 20.dp else 30.dp) } }
+    val labelHeight = with(density) { 14.sp.toDp() }
+    val barHeight = maxOf(54.dp, 40.dp+labelHeight*(if (large) 2 else 1))
+    val preferredWidth = (labels.size*88-(labels.size-1)*10+6).dp
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottom = maxOf(24.dp, inset + 8.dp)
-    if (backdrop != null && hazeState == null) {
+    if (hazeState == null) {
         val items = remember(labels, icons) {
             labels.mapIndexed { i, label -> GlassNavigationItem(icon = icons[i], label = label) }
         }
@@ -547,22 +484,23 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
         }
         return
     }
-    val glass = if (hazeState != null) Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = hazeStyle) else Modifier
-    val tint = if (hazeState != null)
-        (if (dark) Color(0xFF272727) else Color.White).copy(alpha = .56f)
-        else Color(if (dark) 0xFF1E1E1E else 0xFFFAFAFA)
+    // GlassNavigationBar's opaque fallback would hide the compatibility blur.
+    val itemHeight = barHeight - 6.dp
+    val gap = (-10).dp
+    val shape = CircleShape
+    val hazeStyle = remember { HazeBlurStyle { blurRadius(20.dp) } }
+    val glass = Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = hazeStyle)
+    val tint = (if (dark) Color(0xFF272727) else Color.White).copy(alpha = .56f)
     val rim = if(dark) Brush.linearGradient(listOf(Color.White.copy(alpha=.4f),Color.White.copy(alpha=.1f),Color.White.copy(alpha=.2f)))
         else Brush.linearGradient(listOf(Color.Black.copy(alpha=.18f),Color.Black.copy(alpha=.08f),Color.Black.copy(alpha=.14f)))
     val sources = remember(labels.size) { List(labels.size) { MutableInteractionSource() } }
     val pressed = sources.map { it.collectIsPressedAsState().value }
     val hovered = sources.map { it.collectIsHoveredAsState().value || it.collectIsFocusedAsState().value }
-    Box(Modifier.fillMaxWidth().padding(start = if (floating) 24.dp else 0.dp, end = if (floating) 24.dp else 0.dp,
-        top = if (floating && hyper) 20.dp else 0.dp, bottom = bottom), Alignment.Center) {
-        BoxWithConstraints(Modifier.widthIn(max = if (floating) preferredWidth else 600.dp).fillMaxWidth()
-            .shadow(if (floating) { if(dark) 10.dp else 14.dp } else 0.dp, shape, ambientColor = Color.Black.copy(alpha = if(dark) .18f else .24f), spotColor = Color.Black.copy(alpha = if(dark) .18f else .24f))
+    Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom), Alignment.Center) {
+        BoxWithConstraints(Modifier.widthIn(max = preferredWidth).fillMaxWidth()
+            .shadow(if(dark) 10.dp else 14.dp, shape, ambientColor = Color.Black.copy(alpha = if(dark) .18f else .24f), spotColor = Color.Black.copy(alpha = if(dark) .18f else .24f))
             .clip(shape).then(glass).background(tint)
-            .then(if (floating) Modifier.border(if(dark) .8.dp else 1.dp,rim,shape) else Modifier)
-            .padding(horizontal = horizontal, vertical = vertical)) {
+            .border(if(dark) .8.dp else 1.dp,rim,shape).padding(3.dp)) {
             val cell = (maxWidth-gap*(labels.size-1))/labels.size
             val stride = cell+gap
             val stridePx = with(density) { stride.toPx() }
@@ -595,18 +533,14 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             val alpha by animateFloatAsState(if (isPressed) { if (dark) .26f else .16f }
                 else if (hovered[stateIndex]) { if (dark) .20f else .10f } else if (dark) .12f else .06f,
                 tween(150), label = "nav-state-alpha")
-            if (hyper) Box(Modifier.offset(x=left).width(width).height(itemHeight).graphicsLayer {
+            Box(Modifier.offset(x=left).width(width).height(itemHeight).graphicsLayer {
                 scaleX = (width.toPx()-6.dp.toPx()*press).coerceAtLeast(width.toPx()*.5f)/width.toPx()
                 scaleY = (itemHeight.toPx()-6.dp.toPx()*press)/itemHeight.toPx()
             }.background((if (dark) Color.White else Color.Black).copy(alpha=alpha), RoundedCornerShape(itemHeight/2)))
-            if (!hyper) labels.indices.forEach { i ->
-                if (pressed[i] || hovered[i]) Box(Modifier.offset(x=stride*i-8.dp).width(cell+16.dp).height(itemHeight)
-                    .background(MiuixTheme.colorScheme.onSurface.copy(alpha=.08f),CircleShape))
-            }
             val latestLeft by rememberUpdatedState(with(density) { left.toPx() })
             val latestRight by rememberUpdatedState(with(density) { (left+width).toPx() })
             var previousTime by remember { mutableStateOf(0L) }
-            Row(Modifier.fillMaxWidth().then(if (hyper) Modifier.pointerInput(stridePx, physics) {
+            Row(Modifier.fillMaxWidth().pointerInput(stridePx, physics) {
                 detectHorizontalDragGestures(onDragStart = { point ->
                     dragging = point.x in latestLeft..latestRight
                     if (dragging) { physics.beginDrag(); previousTime = android.os.SystemClock.uptimeMillis(); revision++ }
@@ -618,78 +552,20 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
                     if (dragging) { change.consume(); physics.dragBy(delta/stridePx,(change.uptimeMillis-previousTime)/1000f)
                         previousTime=change.uptimeMillis; revision++ }
                 }
-            } else Modifier), horizontalArrangement=Arrangement.spacedBy(gap)) {
+            }, horizontalArrangement=Arrangement.spacedBy(gap)) {
                 labels.forEachIndexed { i,label ->
                     val selected=i==index
-                    val ink by animateColorAsState((if(dark) Color.White else Color.Black).copy(alpha=if(selected) .9f else if(hyper) .6f else .72f),tween(180),label="tab-ink")
-                    val glyph=listOf(SystemGlyph.Home,SystemGlyph.Records,SystemGlyph.Settings).getOrNull(i)
+                    val ink by animateColorAsState((if(dark) Color.White else Color.Black).copy(alpha=if(selected) .9f else .6f),tween(180),label="tab-ink")
                     Column(Modifier.width(cell).height(itemHeight).clip(CircleShape)
                         .selectable(selected,interactionSource=sources[i],indication=null,role=Role.Tab) { onSelected(i) },
                         horizontalAlignment=Alignment.CenterHorizontally,
-                        verticalArrangement=Arrangement.spacedBy(if(hyper) 0.dp else 2.dp,Alignment.CenterVertically)) {
-                        if (hyper || glyph==null) Icon(icons[i],null,Modifier.size(if(hyper) 28.dp else 24.dp),tint=ink)
-                        else Icon(glyph.vector(),null,Modifier.size(24.dp),tint=ink)
-                        Text(label,color=ink,fontSize=if(hyper) 11.sp else 10.sp,lineHeight=if(hyper) 14.sp else 12.sp,
+                        verticalArrangement=Arrangement.Center) {
+                        Icon(icons[i],null,Modifier.size(28.dp),tint=ink)
+                        Text(label,color=ink,fontSize=11.sp,lineHeight=14.sp,
                             maxLines=if(large) 2 else 1,fontWeight=FontWeight.Medium)
                     }
                 }
             }
-        }
-    }
-}
-
-internal enum class SystemGlyph { Mods, Home, Records, Settings, Language, Download, Folder, Shield, Appearance, Font, Sync, Info, Chevron, Check, Play, Back, Close }
-
-private val systemGlyphs = SystemGlyph.entries.associateWith { glyph ->
-    ImageVector.Builder(glyph.name, 24.dp, 24.dp, 24f, 24f).apply {
-        path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f,
-            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            when (glyph) {
-                SystemGlyph.Mods -> {
-                    moveTo(12f, 2.5f); lineTo(21f, 7.5f); lineTo(12f, 12.5f); lineTo(3f, 7.5f); close()
-                    moveTo(3f, 12f); lineTo(12f, 17f); lineTo(21f, 12f)
-                    moveTo(3f, 16.5f); lineTo(12f, 21.5f); lineTo(21f, 16.5f)
-                }
-                SystemGlyph.Home -> { moveTo(3f,10.5f); lineTo(12f,3f); lineTo(21f,10.5f); moveTo(5.5f,9f); lineTo(5.5f,20f); lineTo(9.5f,20f); lineTo(9.5f,14f); lineTo(14.5f,14f); lineTo(14.5f,20f); lineTo(18.5f,20f); lineTo(18.5f,9f) }
-                SystemGlyph.Records -> { moveTo(7f,3.5f); lineTo(18f,3.5f); quadTo(20f,3.5f,20f,5.5f); lineTo(20f,19f); quadTo(20f,21f,18f,21f); lineTo(6f,21f); quadTo(4f,21f,4f,19f); lineTo(4f,6f); moveTo(8f,8f); lineTo(16f,8f); moveTo(8f,12f); lineTo(16f,12f); moveTo(8f,16f); lineTo(13f,16f) }
-                SystemGlyph.Settings -> { moveTo(12f,2.5f); lineTo(20.2f,7.25f); lineTo(20.2f,16.75f); lineTo(12f,21.5f); lineTo(3.8f,16.75f); lineTo(3.8f,7.25f); close(); moveTo(15.7f,12f); arcTo(3.7f,3.7f,0f,true,true,8.3f,12f); arcTo(3.7f,3.7f,0f,true,true,15.7f,12f) }
-                SystemGlyph.Language -> { moveTo(3f,5f); lineTo(14f,5f); moveTo(8.5f,3f); lineTo(8.5f,5f); moveTo(12f,5f); quadTo(11f,13f,3f,17f); moveTo(5f,8f); quadTo(7f,13f,12f,15f); moveTo(12f,21f); lineTo(17f,10f); lineTo(22f,21f); moveTo(14f,17f); lineTo(20f,17f) }
-                SystemGlyph.Download -> { moveTo(12f,3f); lineTo(12f,15f); moveTo(7.5f,10.5f); lineTo(12f,15f); lineTo(16.5f,10.5f); moveTo(4f,16f); lineTo(4f,20f); lineTo(20f,20f); lineTo(20f,16f) }
-                SystemGlyph.Folder -> { moveTo(3f,7f); lineTo(3f,19f); quadTo(3f,21f,5f,21f); lineTo(19f,21f); quadTo(21f,21f,21f,19f); lineTo(21f,8f); quadTo(21f,6f,19f,6f); lineTo(12f,6f); lineTo(10f,3.5f); lineTo(5f,3.5f); quadTo(3f,3.5f,3f,5.5f); lineTo(3f,9f); lineTo(21f,9f) }
-                SystemGlyph.Shield -> { moveTo(12f,2.5f); lineTo(20f,6f); lineTo(19.2f,14f); quadTo(18f,19f,12f,22f); quadTo(6f,19f,4.8f,14f); lineTo(4f,6f); close(); moveTo(8f,12f); lineTo(11f,15f); lineTo(16f,9.5f) }
-                SystemGlyph.Appearance -> { moveTo(4f,4f); lineTo(20f,4f); lineTo(20f,20f); lineTo(4f,20f); close(); moveTo(12f,4f); lineTo(12f,20f); moveTo(16f,8f); lineTo(16f,16f) }
-                SystemGlyph.Font -> { moveTo(4f,5f); lineTo(20f,5f); moveTo(12f,5f); lineTo(12f,20f); moveTo(8f,20f); lineTo(16f,20f); moveTo(4f,5f); lineTo(4f,8f); moveTo(20f,5f); lineTo(20f,8f) }
-                SystemGlyph.Sync -> { moveTo(4f,9f); quadTo(6f,3f,12f,3f); quadTo(17f,3f,20f,7f); moveTo(20f,3f); lineTo(20f,8f); lineTo(15f,8f); moveTo(20f,15f); quadTo(18f,21f,12f,21f); quadTo(7f,21f,4f,17f); moveTo(4f,21f); lineTo(4f,16f); lineTo(9f,16f) }
-                SystemGlyph.Info -> { moveTo(21f,12f); arcTo(9f,9f,0f,true,true,3f,12f); arcTo(9f,9f,0f,true,true,21f,12f); moveTo(12f,11f); lineTo(12f,17f); moveTo(12f,7f); lineTo(12f,7.1f) }
-                SystemGlyph.Chevron -> { moveTo(9f,6f); lineTo(15f,12f); lineTo(9f,18f) }
-                SystemGlyph.Check -> { moveTo(5f,12f); lineTo(10f,17f); lineTo(19f,7f) }
-                SystemGlyph.Play -> { moveTo(9f,5f); lineTo(19f,12f); lineTo(9f,19f); close() }
-                SystemGlyph.Back -> { moveTo(14.5f,5f); lineTo(7.5f,12f); lineTo(14.5f,19f) }
-                SystemGlyph.Close -> { moveTo(6f,6f); lineTo(18f,18f); moveTo(18f,6f); lineTo(6f,18f) }
-            }
-        }
-    }.build()
-}
-internal fun SystemGlyph.vector(): ImageVector = systemGlyphs.getValue(this)
-
-internal fun preferenceGlyph(title: String): SystemGlyph? = when {
-    "運作模式" in title || "作用域" in title || "環境" in title -> SystemGlyph.Shield
-    "語言" in title -> SystemGlyph.Language
-    "匯入" in title || "下載" in title -> SystemGlyph.Download
-    "字型" in title -> SystemGlyph.Font
-    "PC" in title || "更新" in title -> SystemGlyph.Sync
-    "介面" in title || "風格" in title || "深淺" in title -> SystemGlyph.Appearance
-    "位置" in title || "載入方式" in title -> SystemGlyph.Folder
-    title == "關於" -> SystemGlyph.Info
-    else -> null
-}
-
-@Composable internal fun SystemLogMenuItems(busy: Boolean,onSelected: (Int)->Unit) {
-    top.yukonga.miuix.kmp.basic.ListPopupColumn {
-        listOf("分享診斷文件","儲存診斷文件","清除日誌").forEachIndexed {i,label ->
-            top.yukonga.miuix.kmp.basic.DropdownImpl(text=label,optionSize=3,isSelected=false,index=i,
-                dropdownColors=top.yukonga.miuix.kmp.basic.DropdownDefaults.dropdownColors(),
-                enabled=!busy,dialogMode=false,onSelectedIndexChange=onSelected)
         }
     }
 }
@@ -798,7 +674,7 @@ internal data class OverviewUiState(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(name, Modifier.weight(1f, fill = false), fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium)
-                        if (onChoosePack != null) Icon(SystemGlyph.Chevron.vector(), null, Modifier.size(18.dp).rotate(90f),
+                        if (onChoosePack != null) Icon(AppSymbols.Down, null, Modifier.size(18.dp),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                     if (selected || workProgress != null) {
@@ -842,36 +718,18 @@ internal data class OverviewUiState(
     activePath: String?, activeName: String, activeVersion: String?,
     onDismiss: () -> Unit, onDownload: () -> Unit, onApply: (DownloadedTranslation) -> Unit) {
     PageDropdown(open, onDismiss) {
-        DropdownEntry(when {
-            loading -> listOf(DropdownItem("正在讀取漢化包…", enabled = false))
-            packs.isEmpty() -> listOf(DropdownItem("下載漢化", onClick = onDownload))
-            else -> packs.map { pack -> DropdownItem(pack.name, summary = pack.version,
-                selected = isCurrentPack(pack, activePath, activeName, activeVersion), onClick = { onApply(pack) }) }
-        })
+        packMenuEntry(packs, loading, activePath, activeName, activeVersion, onDownload, onApply)
     }
 }
 
-@Composable internal fun SystemPackMenuItems(packs: List<DownloadedTranslation>, loading: Boolean,
+internal fun packMenuEntry(packs: List<DownloadedTranslation>, loading: Boolean,
     activePath: String?, activeName: String, activeVersion: String?,
-    onDownload: () -> Unit, onApply: (DownloadedTranslation) -> Unit) {
-    val colors = top.yukonga.miuix.kmp.basic.DropdownDefaults.dropdownColors()
-    top.yukonga.miuix.kmp.basic.ListPopupColumn {
-        val labels = when {
-            loading -> listOf("正在讀取漢化包…")
-            packs.isEmpty() -> listOf("下載漢化")
-            else -> packs.map { it.name }
-        }
-        labels.forEachIndexed { index, label ->
-            val pack = packs.getOrNull(index)
-            top.yukonga.miuix.kmp.basic.DropdownImpl(
-                text = label, optionSize = labels.size, index = index,
-                isSelected = pack != null && isCurrentPack(pack, activePath, activeName, activeVersion),
-                dropdownColors = colors, enabled = !loading, dialogMode = false,
-                onSelectedIndexChange = { if (pack == null) onDownload() else onApply(pack) }
-            )
-        }
-    }
-}
+    onDownload: () -> Unit, onApply: (DownloadedTranslation) -> Unit) = DropdownEntry(when {
+        loading -> listOf(DropdownItem("正在讀取漢化包…", enabled = false))
+        packs.isEmpty() -> listOf(DropdownItem("下載漢化", onClick = onDownload))
+        else -> packs.map { pack -> DropdownItem(pack.name, summary = pack.version,
+            selected = isCurrentPack(pack, activePath, activeName, activeVersion), onClick = { onApply(pack) }) }
+    })
 
 internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, activeName: String, activeVersion: String?): Boolean =
     (activePath?.let { it == pack.path } ?: (pack.name == activeName)) && pack.version != null && pack.version == activeVersion
@@ -1064,23 +922,7 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
     backdrop: Backdrop? = null,hazeState: HazeState? = null) {
     top.yukonga.miuix.kmp.basic.NavigationBar(color=MiuixTheme.colorScheme.surfaceContainer) {
         labels.forEachIndexed { i,label ->
-            val selected=i==index
-            val source=remember { MutableInteractionSource() }
-            val pressed by source.collectIsPressedAsState()
-            val scale by animateFloatAsState(if (pressed) .91f else 1f,
-                tween(if (pressed) 70 else 130, easing = LinearOutSlowInEasing), label = "tab press")
-            val base=MiuixTheme.colorScheme.onSurfaceContainer
-            val ink=base.copy(alpha=if(selected) 1f else .4f)
-            Column(Modifier.weight(1f).heightIn(min=64.dp)
-                .selectable(selected,interactionSource=source,indication=null,role=Role.Tab) {onSelected(i)}
-                .padding(top=8.dp,bottom=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Icon(icons[i],null,Modifier.size(26.dp).graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                },tint=ink)
-                Spacer(Modifier.height(4.dp))
-                Text(label,fontSize=12.sp,lineHeight=18.sp,color=ink,fontWeight=if(selected) FontWeight.Bold else FontWeight.Normal)
-            }
+            NavigationBarItem(selected = i == index, onClick = { onSelected(i) }, icon = icons[i], label = label)
         }
     }
 }
@@ -1150,8 +992,6 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
 @Composable internal fun SystemDownloadedPackCard(name: String, version: String?, applied: Boolean, checked: Boolean = false,
     enabled: Boolean = true, batchMode: Boolean = false, onToggle: () -> Unit = {}, onApply: (() -> Unit)? = null,
     workProgress: ApplyProgress? = null) {
-    val blue=MiuixTheme.colorScheme.primary
-    val outline=MiuixTheme.colorScheme.onSurfaceVariantSummary
     SystemCard(insideMargin=PaddingValues(18.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -1162,11 +1002,7 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
             if (batchMode) Box(Modifier.size(48.dp).alpha(if(enabled) 1f else .38f).clip(CircleShape)
                 .semantics { contentDescription = "選取 $name" }
                 .toggleable(checked, enabled, role = Role.Checkbox, onValueChange = { onToggle() }), Alignment.Center) {
-                Canvas(Modifier.size(28.dp)) {
-                    if(checked) drawCircle(blue)
-                    else drawCircle(outline,style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-                }
-                if(checked) Icon(Icons.Default.Check,null,Modifier.size(18.dp),tint=Color.White)
+                Checkbox(checked, null, Modifier.clearAndSetSemantics {}, enabled = enabled)
             } else if (workProgress != null) {
                 Spacer(Modifier.width(12.dp))
                 SystemStatusLabel("正在套用", loading = true)

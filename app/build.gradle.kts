@@ -118,7 +118,6 @@ dependencies {
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("org.tukaani:xz:1.10")
     implementation("at.yawk.lz4:lz4-java:1.10.3")
-    implementation("androidx.compose.material:material-icons-core")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
     testImplementation("junit:junit:4.13.2")

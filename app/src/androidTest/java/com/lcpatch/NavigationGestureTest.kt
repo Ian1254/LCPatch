@@ -63,6 +63,11 @@ class NavigationGestureTest {
     }
 
     @Test fun backDuringOverviewSwipeCancelsPaging() = withNavigation("floating", blur = true) { activity ->
+        checkBackDuringDrag(activity, returnToEdge = false)
+        checkBackDuringDrag(activity, returnToEdge = true)
+    }
+
+    private fun checkBackDuringDrag(activity: MainActivity, returnToEdge: Boolean) {
         tab("概觀").assertIsSelected()
         ui.mainClock.autoAdvance = false
         try {
@@ -70,11 +75,15 @@ class NavigationGestureTest {
                 down(percentOffset(.85f, .5f))
                 moveTo(percentOffset(.55f, .5f), 80)
                 moveTo(percentOffset(.2f, .5f), 80)
+                if (returnToEdge) moveTo(percentOffset(.95f, .5f), 80)
             }
             ui.mainClock.advanceTimeBy(64)
             ui.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
             ui.mainClock.advanceTimeBy(32)
-            ui.onRoot().performTouchInput { up() }
+            ui.onRoot().performTouchInput {
+                if (returnToEdge) moveTo(percentOffset(.15f, .5f), 80)
+                up()
+            }
         } finally { ui.mainClock.autoAdvance = true }
         tab("概觀").assertIsSelected()
         ui.onNodeWithText("診斷與記錄說明").assertIsNotDisplayed()

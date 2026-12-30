@@ -26,10 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Delete
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import com.android.tools.screenshot.PreviewTest
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
@@ -454,6 +451,15 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
     }
 }
 
+// Layoutlib renders static content, not the animated window host. Exercise the real host on device.
+@Composable private fun SystemSheetSurface(title: String, modifier: Modifier = Modifier, alert: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit) {
+    SystemCard(modifier.widthIn(max = if (alert) 420.dp else 480.dp)) {
+        Text(title, Modifier.padding(24.dp), fontSize = 20.sp)
+        Column(Modifier.verticalScroll(rememberScrollState()), content = content)
+    }
+}
+
 @PreviewTest @Preview(name="BlurScene",widthDp=393,heightDp=500)
 @Composable fun BlurScene()=SystemUiTheme(SystemUiStyle.HyperOS4,"dark") {
     val scene=rememberBarBackdrop()
@@ -463,7 +469,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
             repeat(8) { i -> SystemCard(insideMargin=PaddingValues(20.dp)) { Text("背景內容 ${i+1} · 載入與套用狀態",fontSize=20.sp) } }
         }
         TopLevelProgressiveBar(scene,pageTitles=listOf("設定"),pagePosition=0f)
-        CompositionLocalProvider(LocalSystemPanelBackdrop provides scene) {
+        CompositionLocalProvider(LocalPageChrome provides PageChrome(scene, null)) {
             SystemCard(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(top=72.dp,end=12.dp).width(260.dp)) {
                 SystemDropdownPreference("深淺模式",listOf("跟隨系統","淺色","深色"),2,{})
             }
@@ -504,7 +510,11 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 
 @PreviewTest @Preview(name="LogOverflow",widthDp=300,heightDp=280)
 @Composable fun LogOverflow()=SystemUiTheme(SystemUiStyle.HyperOS4,"dark") {
-    Box(Modifier.padding(16.dp)) {SystemCard {SystemLogMenuItems(false,{})}}
+    val items = logMenuEntry(false, {}, {}, {}).items
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SystemCard { items.forEach { GlassPopupItem(it, {}, showArrow = !it.children.isNullOrEmpty()) } }
+        SystemCard { items.first().children.orEmpty().forEach { GlassPopupItem(it, {}) } }
+    }
 }
 @PreviewTest @Preview(name="LanguageProgress",widthDp=393,heightDp=260)
 @Composable fun LanguageProgress()=SystemUiTheme(SystemUiStyle.HyperOS4,"light") {
@@ -625,7 +635,9 @@ class InstalledIdentityAndLogDateTest {
                 .widthIn(min = 208.dp, max = 260.dp)
                 .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
                 .background(MiuixTheme.colorScheme.surfaceContainer)) {
-                SystemPackMenuItems(packs, false, "ourplay", state.name, state.packVersion, {}, {})
+                packMenuEntry(packs, false, "ourplay", state.name, state.packVersion, {}, {}).items.forEach {
+                    GlassPopupItem(it, {})
+                }
             }
         }
     }

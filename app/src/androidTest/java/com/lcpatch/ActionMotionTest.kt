@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -14,6 +15,20 @@ import org.junit.Test
 
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun cancelWinsEvenWhenConfirmArrivesDuringExit() {
+        val results = mutableListOf<String>()
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemConfirmDialog("確認動作", "範例", "確認", { results.add("cancel") }, { results.add("confirm") })
+            }
+        }
+        fun click(label: String) = checkNotNull(ui.onNodeWithText(label).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val cancel = click("取消")
+        val confirm = click("確認")
+        ui.runOnIdle { cancel(); confirm(); cancel() }
+        ui.runOnIdle { assertEquals(listOf("cancel"), results) }
+    }
 
     @Test fun progressSemanticsAndClicksDoNotWaitForPaint() {
         val progress = mutableStateOf<Float?>(.2f)
