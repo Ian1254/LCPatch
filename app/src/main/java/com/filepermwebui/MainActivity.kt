@@ -15,8 +15,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.animateContentSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.List
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -56,6 +54,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -73,6 +72,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.CubicBezierEasing
@@ -124,16 +124,17 @@ import com.lcpatch.SystemTextButton as TextButton
 import com.lcpatch.SystemArrowPreference as ArrowPreference
 import com.lcpatch.SystemSwitchPreference as SwitchPreference
 import com.lcpatch.SystemDropdownPreference as OverlayDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import com.kyant.backdrop.backdrops.layerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import rikka.shizuku.Shizuku
 
 private val PreferenceItemModifier = Modifier
@@ -216,7 +217,7 @@ class MainActivity : ComponentActivity() {
         var changingTargetLanguage by taskState.changingTargetLanguage
         var downloadedPacks by remember { mutableStateOf<List<DownloadedTranslation>>(emptyList()) }
         var packMenuOpen by rememberSaveable { mutableStateOf(false) }
-        var packMenuLoading by remember { mutableStateOf(true) }
+        var packMenuLoading by remember(packMenuOpen, rootMode) { mutableStateOf(packMenuOpen) }
         var packDeleteMode by rememberSaveable { mutableStateOf(false) }
         var packDeleteSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
         var confirmPackDelete by rememberSaveable { mutableStateOf(false) }
@@ -254,6 +255,7 @@ class MainActivity : ComponentActivity() {
             appPrefs.edit().putBoolean("show_update_prompts", enabled).apply()
         }
         val overviewListState = rememberLazyListState()
+        val modsListState = rememberLazyListState()
         val settingsListState = rememberLazyListState()
         val logsListState = rememberLazyListState()
         val aboutListState = rememberLazyListState()
@@ -265,6 +267,7 @@ class MainActivity : ComponentActivity() {
         val conversionListState = rememberLazyListState()
         val pageListState = when (page) {
             OVERVIEW -> overviewListState
+            GAME_MODS -> modsListState
             SETTINGS -> settingsListState
             LOGS -> logsListState
             ABOUT -> aboutListState
@@ -334,11 +337,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
-            if (pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
-                pagerState.animateScrollToPage(
-                    page = topNavigationTarget,
-                    animationSpec = tween(440, easing = PageTransitionEasing)
-                )
+            if (pagerState.isScrollInProgress || pagerState.currentPage != topNavigationTarget || pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.springAnimateToPage(topNavigationTarget)
             }
         }
         LaunchedEffect(refreshingLogs) {
@@ -658,7 +658,7 @@ class MainActivity : ComponentActivity() {
             val topIndex = topPages.indexOf(target)
             if (topIndex >= 0) {
                 val pagerSettledAtTarget =
-                    pagerState.settledPage == topIndex &&
+                    !pagerState.isScrollInProgress && pagerState.settledPage == topIndex &&
                         pagerState.currentPageOffsetFraction == 0f
                 if (
                     topIndex == topNavigationTarget &&
@@ -672,6 +672,18 @@ class MainActivity : ComponentActivity() {
         }
         fun navigateBack() {
             applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateBack())
+        }
+        // Ignore the initial position when a tap starts a new transaction. Observe
+        // the page too: reduced motion can settle before a scrolling frame is seen.
+        LaunchedEffect(pagerState, topNavigationTransaction, topNavigationTarget) {
+            snapshotFlow {
+                if (pagerState.isScrollInProgress || pagerState.currentPageOffsetFraction != 0f) null
+                else topPages.getOrNull(pagerState.settledPage)
+            }.drop(1).collect { settled ->
+                if (settled != null && page in topPages && settled != page) {
+                    applyNavigation(NavigationState(page, navigationStack, navigationDirection).navigateTo(settled))
+                }
+            }
         }
         fun startNativeApply(path: String, launch: Boolean = false) {
             try {
@@ -728,16 +740,15 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(packMenuOpen, rootMode) {
             if (packMenuOpen) {
-                packMenuLoading = true
                 try {
                     downloadedPacks = translations.downloaded()
+                    packMenuLoading = false
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     packMenuOpen = false
                     taskState.error("無法讀取已下載漢化：${error.message}")
                 }
-                finally { packMenuLoading = false }
             }
         }
         LaunchedEffect(page, resumeRevision, applying, installingEntryKey, rootMode) {
@@ -830,7 +841,7 @@ class MainActivity : ComponentActivity() {
         }
         fun installDownloadedUpdate() {
             val apk = downloadedUpdate ?: return
-            val uri = FileProvider.getUriForFile(this, "com.lcpatch.files", apk)
+            val uri = FileProvider.getUriForFile(this, "${BuildConfig.APPLICATION_ID}.files", apk)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -926,8 +937,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        BackHandler(enabled = page != OVERVIEW && (page != ONBOARDING || onboardingDone)) {
-            if(page==DOWNLOADED && packDeleteMode) {packDeleteMode=false;packDeleteSelection=arrayListOf()} else navigateBack()
+        val leavingOverview = page == OVERVIEW && pagerState.isScrollInProgress
+        BackHandler(enabled = leavingOverview || (page != OVERVIEW && (page != ONBOARDING || onboardingDone))) {
+            when {
+                leavingOverview -> topNavigationTransaction++
+                page == DOWNLOADED && packDeleteMode -> { packDeleteMode = false; packDeleteSelection = arrayListOf() }
+                else -> navigateBack()
+            }
         }
 
         if(confirmPackDelete) SystemConfirmDialog("刪除漢化包", "確定刪除已選的 ${packDeleteSelection.size} 個漢化包？只移除下載內容，不影響遊戲內漢化。", "刪除",
@@ -963,6 +979,7 @@ class MainActivity : ComponentActivity() {
         val renderPage: @Composable (Int, PaddingValues) -> Unit = { visiblePage, padding ->
             val visibleListState = when (visiblePage) {
                 OVERVIEW -> overviewListState; SETTINGS -> settingsListState; LOGS -> logsListState
+                GAME_MODS -> modsListState
                 ABOUT -> aboutListState; UPDATE -> updateListState; DOWNLOAD -> downloadListState; ONBOARDING -> onboardingListState
                 DOWNLOADED -> downloadedListState; DISPLAY -> displayListState; else -> conversionListState
             }
@@ -1053,7 +1070,10 @@ class MainActivity : ComponentActivity() {
                                 onLaunch = launchSelectedGame,
                                 loadReady = stellarStatus == "已授權",
                                 workProgress = applyProgress,
-                                onChoosePack = { packMenuLoading = true; packMenuOpen = true },
+                                onChoosePack = {
+                                    // A focused trigger may receive Enter again while its popup is open.
+                                    packMenuOpen = true
+                                },
                                 selectedPack = if(!rootMode) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
                                 hasPackUpdate = catalog.any {
                                     safePackName(it.name) == activeName &&
@@ -1232,7 +1252,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        SystemMaterialScope(blurEnabled) {
+        SystemCanvas {
             AnimatedContent(
                 targetState = shellTarget,
                 modifier = Modifier.fillMaxSize(),
@@ -1248,10 +1268,10 @@ class MainActivity : ComponentActivity() {
             // AnimatedContent keeps outgoing and incoming branches alive together.
             // Each branch must own its recording layer so they never write into
             // the same GraphicsLayer during a transition.
-            val branchBarBackdrop = rememberBarBackdrop()
-            val branchHazeState = rememberHazeState()
-            val activeHazeState = if (blurEnabled && hazeRendererEnabled) branchHazeState else null
-            val activeBarBackdrop = if (blurEnabled && !hazeRendererEnabled) branchBarBackdrop else null
+            val activeBarBackdrop = if (blurEnabled && !hazeRendererEnabled) rememberBarBackdrop() else null
+            val activeHazeState = if (blurEnabled && activeBarBackdrop == null &&
+                (hazeRendererEnabled || Build.VERSION.SDK_INT >= 31)) rememberHazeState() else null
+            val chrome = remember(activeBarBackdrop, activeHazeState) { PageChrome(activeBarBackdrop, activeHazeState) }
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
             val visibleTitle = pageTitle(visiblePage)
@@ -1268,9 +1288,10 @@ class MainActivity : ComponentActivity() {
                 else -> conversionScrollBehavior
             }
 
-            val activePanelBackdrop=if(blurEnabled) branchBarBackdrop else null
-            CompositionLocalProvider(LocalSystemWindowBackdrop provides activePanelBackdrop) {
-            SystemMaterialScope(blurEnabled) {
+            val logAnchor = rememberGlassPopupAnchor()
+            var logMenu by remember(page) { mutableStateOf(false) }
+            CompositionLocalProvider(LocalPageChrome provides chrome) {
+            SystemCanvas {
                 Scaffold(
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets.systemBars.add(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal),
@@ -1282,20 +1303,17 @@ class MainActivity : ComponentActivity() {
                             TopLevelProgressiveBar(backdrop = activeBarBackdrop, hazeState = activeHazeState,
                                 pageTitles = topPages.map { if (it == OVERVIEW) "LCPatch" else pageTitle(it) }, pagePosition = pagePosition,
                                 collapseFraction = collapse,
-                                actions={ if(page==LOGS) SystemLogOverflow(diagnosticBusy,{exportDiagnostic(true)},{exportDiagnostic(false)},
-                                    {if(!diagnosticBusy) showClearLogDialog=true}) })
+                                actions={ if(page==LOGS) LogMenuButton(logAnchor, diagnosticBusy, logMenu) { logMenu = true } })
                         } else {
-                            TintedBar(activeBarBackdrop, hazeState = activeHazeState) {
                                 SystemInnerTopBar(if(visiblePage==DOWNLOADED && packDeleteMode) "${packDeleteSelection.size} 項" else visibleTitle,
                                     {if(visiblePage==DOWNLOADED && packDeleteMode) {packDeleteMode=false;packDeleteSelection=arrayListOf()} else navigateBack()},
-                                    visiblePage!=ONBOARDING||onboardingDone,visibleScrollBehavior) {
+                                    visiblePage!=ONBOARDING||onboardingDone,visibleScrollBehavior, scrolled = pageListState.canScrollBackward) {
                                     if(visiblePage==DOWNLOADED) SystemPackDeleteActions(packDeleteMode,applying || installingEntryKey!=null,
                                         downloadedPacks.isNotEmpty(),packDeleteSelection.isNotEmpty(),packDeleteSelection.size==downloadedPacks.size,
                                         {packDeleteMode=true},
                                         {packDeleteSelection=ArrayList(if(packDeleteSelection.size==downloadedPacks.size) emptyList() else downloadedPacks.map {it.path})},
                                         {confirmPackDelete=true})
                                 }
-                            }
                         }
                     },
                     bottomBar = {
@@ -1306,10 +1324,10 @@ class MainActivity : ComponentActivity() {
                                         index = pagerState.currentPage,
                                         labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
                                         icons = topPages.map { when (it) {
-                                            OVERVIEW -> MiuixIcons.Home
-                                            GAME_MODS -> SystemGlyph.Mods.vector()
-                                            LOGS -> Icons.Default.List
-                                            else -> MiuixIcons.Settings
+                                            OVERVIEW -> AppSymbols.Home
+                                            GAME_MODS -> AppSymbols.Mods
+                                            LOGS -> AppSymbols.Logs
+                                            else -> AppSymbols.Settings
                                         } },
                                         floating = navigationStyle == "floating",
                                         backdrop = activeBarBackdrop,
@@ -1329,16 +1347,19 @@ class MainActivity : ComponentActivity() {
                                 if (activeHazeState != null) Modifier.hazeSource(activeHazeState) else Modifier
                             )
                             .then(
-                                if (activePanelBackdrop != null) Modifier.layerBackdrop(activePanelBackdrop) else Modifier
+                                if (activeBarBackdrop != null) Modifier.layerBackdrop(activeBarBackdrop) else Modifier
                             )
                             .background(MiuixTheme.colorScheme.surface)
                     ) {
                         if (topLevelScreen) {
                             // Keep the lazy item provider and its page count in the same composition.
                             key(pagerState) {
+                                val fling = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PagerNavigationSpringSpec)
                                 HorizontalPager(
                                     state = pagerState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages),
+                                    flingBehavior = fling,
+                                    pageNestedScrollConnection = PagerGestureNestedScrollConnection,
                                     beyondViewportPageCount = 1,
                                     userScrollEnabled = false
                                 ) { index ->
@@ -1349,6 +1370,10 @@ class MainActivity : ComponentActivity() {
                             renderPage(animatedShell, padding)
                         }
                     }
+                }
+                if (topLevelScreen && page == LOGS) {
+                    LogMenu(logAnchor, logMenu, diagnosticBusy, { logMenu = false },
+                        { exportDiagnostic(true) }, { exportDiagnostic(false) }, { showClearLogDialog = true })
                 }
             }
             }
@@ -1394,7 +1419,7 @@ class MainActivity : ComponentActivity() {
         onDownload: () -> Unit, onDownloaded: () -> Unit, onLaunch: () -> Unit, loadReady: Boolean, workProgress: ApplyProgress?,
         onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
         hasPackUpdate: Boolean, downloadedUpdate: DownloadedTranslation?, onApplyUpdate: (DownloadedTranslation) -> Unit,
-        packMenu: @Composable () -> Unit
+        packMenu: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
     ) {
         val state = OverviewUiState(activeName, activeScript, targetLanguage.label, translationEnabled,
             rootMode, game.installed, game.version, busy, scopeStatus, rootStatus, loadStatus,

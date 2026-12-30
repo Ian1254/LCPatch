@@ -27,9 +27,10 @@ jobs:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v6
       - name: Build test APKs
+        id: debug
         run: |
-          sdkmanager --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
-          ./gradlew --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+          sdkmanager 'platforms;android-37.2' 'build-tools;36.0.0'
+          ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Run Android 15 tests
         run: |
           set -euo pipefail
@@ -44,7 +45,8 @@ jobs:
           fi
           test -f "$ANDROID_AVD_HOME/rootless.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x rootless
-          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader > emulator.log 2>&1 &
+          # Keep hardware-accelerated Android UI tests on SwiftShader GLES, without Vulkan.
+          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 2048 -gpu swiftshader -feature -Vulkan > emulator.log 2>&1 &
           pid=$!
           trap 'tail -30 emulator.log; timeout 15 adb logcat -d -s AndroidRuntime:E TestRunner:I || true; timeout 5 adb emu kill || true' EXIT
           until [ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do
@@ -55,8 +57,11 @@ jobs:
           adb shell input keyevent 82
           adb install -g app/build/outputs/apk/debug/app-debug.apk
           adb install -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          timeout 150 adb shell am instrument -w com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner | tee tests.txt
+          adb logcat -s AndroidRuntime:E TestRunner:I ActivityManager:W > test-runner.log 2>&1 &
+          runner=com.lcpatch.test/androidx.test.runner.AndroidJUnitRunner
+          timeout 210 adb shell am instrument -w -e captureNavigation true "$runner" | tee tests.txt
           grep -Eq '^OK \([1-9][0-9]* tests?\)' tests.txt
+          adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation.png
           for n in 1 2 3; do
             adb shell am start -S -W -n com.lcpatch/.MainActivity
             sleep 4
@@ -65,13 +70,38 @@ jobs:
             grep -q 'package="com.lcpatch"' ui.xml
             grep -q 'Stellar' ui.xml
           done
+          # Repeat the real pager flow in dark mode with system animations disabled.
+          adb shell cmd uimode night yes
+          adb shell settings put global animator_duration_scale 0
+          adb shell wm size 375x760
+          timeout 90 adb shell am instrument -w -e captureNavigation true -e class 'com.lcpatch.NavigationGestureTest#glassSwipeClickAndBackStayInSync' "$runner" | tee dark-tests.txt
+          grep -Eq '^OK \(1 test\)' dark-tests.txt
+          adb exec-out run-as com.lcpatch cat cache/navigation.png > navigation-dark.png
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: rootless-emulator
           path: |
             tests.txt
+            dark-tests.txt
+            navigation*.png
+            test-runner.log
             ui.xml
             emulator.log
             app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+      - name: Build side-by-side preview APK
+        id: preview
+        if: ${{ !cancelled() && steps.debug.outcome == 'success' }}
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Ppreview=true :app:assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test "$(apkanalyzer manifest application-id "$apk")" = com.lcpatch.preview
+          cp "$apk" LCPatch-preview.apk
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.preview.outcome == 'success' }}
+        with:
+          name: rootless-preview
+          path: LCPatch-preview.apk
+          if-no-files-found: error
           retention-days: 7

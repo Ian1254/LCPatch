@@ -1,12 +1,18 @@
 package com.lcpatch
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Scaffold
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -14,6 +20,70 @@ import org.junit.Test
 
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {
+        val loading = mutableStateOf(true)
+        val open = mutableStateOf(true)
+        var downloads = 0
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Scaffold { _ ->
+                    Box(Modifier.size(200.dp, 56.dp)) {
+                        SystemPackMenu(open.value, emptyList(), loading.value, null, "尚未選擇", null,
+                            { open.value = false }, { downloads++ }, {})
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed().assertIsNotEnabled()
+        ui.runOnIdle { loading.value = false }
+        ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+        ui.onNodeWithText("下載漢化").assertIsDisplayed().performClick()
+        ui.onNodeWithText("下載漢化").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(1, downloads) }
+
+        // Closing during the next load must not flash the previous results.
+        ui.runOnIdle { loading.value = true; open.value = true }
+        ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed()
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.runOnIdle { open.value = false; loading.value = false }
+            ui.mainClock.advanceTimeBy(48)
+            ui.onNodeWithText("下載漢化").assertDoesNotExist()
+        } finally { ui.mainClock.autoAdvance = true }
+        ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+    }
+
+    @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {
+        val checked = mutableStateOf(false)
+        var changes = 0
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemSwitchPreference("背景模糊", summary = "測試說明", checked = checked.value) {
+                    changes++
+                    checked.value = it
+                }
+            }
+        }
+        ui.onAllNodes(isToggleable()).assertCountEquals(1)
+        ui.onNodeWithText("背景模糊").assertIsOff().performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithText("測試說明").assertIsOn()
+        ui.runOnIdle { assertEquals(1, changes) }
+    }
+
+    @Test fun cancelWinsEvenWhenConfirmArrivesDuringExit() {
+        val results = mutableListOf<String>()
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemConfirmDialog("確認動作", "範例", "確認", { results.add("cancel") }, { results.add("confirm") })
+            }
+        }
+        fun click(label: String) = checkNotNull(ui.onNodeWithText(label).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val cancel = click("取消")
+        val confirm = click("確認")
+        ui.runOnIdle { cancel(); confirm(); cancel() }
+        ui.runOnIdle { assertEquals(listOf("cancel"), results) }
+    }
 
     @Test fun progressSemanticsAndClicksDoNotWaitForPaint() {
         val progress = mutableStateOf<Float?>(.2f)

@@ -66,8 +66,9 @@ class GameModAndroidTest {
         val seen = linkedSetOf<String>()
         fun find(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             if (!n.refresh()) return null
-            val label = n.text?.toString()?.trim()
-            if (!label.isNullOrEmpty()) {
+            for (value in listOfNotNull(n.contentDescription, n.text)) {
+                val label = value.toString().trim()
+                if (label.isEmpty()) continue
                 seen.add(label.take(40))
                 if (label == text || label.lines().any { it.trim() == text } || label.startsWith("$text,")) {
                     if (!clickable) return n
@@ -120,15 +121,27 @@ class GameModAndroidTest {
             assertFalse(state.getBoolean("mods_enabled", true))
             node("運作模式")
             // The previous fourth tab must be gone before the next action.
-            val tabs = mutableListOf<String>()
-            fun collect(n: AccessibilityNodeInfo) {
+            val tabs = mutableSetOf<String>()
+            fun collect(n: AccessibilityNodeInfo, tabParent: Boolean = false) {
                 if (!n.refresh()) return
-                if (n.isClickable && n.text?.toString() in listOf("概觀", "模組", "日誌", "設定")) {
-                    tabs.add(n.text.toString())
+                // Android may omit ACTION_CLICK for the already selected Role.Tab.
+                val tabCandidate = n.isSelected || n.isClickable || tabParent
+                if (tabCandidate) {
+                    for (value in listOfNotNull(n.contentDescription, n.text)) {
+                        value.lines().map { it.substringBefore(',').trim() }
+                            .filterTo(tabs) { it in listOf("概觀", "模組", "日誌", "設定") }
+                    }
                 }
-                for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it) }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, tabCandidate) }
             }
-            collect(requireNotNull(instrumentation.uiAutomation.rootInActiveWindow))
+            val deadline = SystemClock.elapsedRealtime() + 5000
+            do {
+                tabs.clear()
+                instrumentation.uiAutomation.rootInActiveWindow?.let { collect(it) }
+                if (tabs == setOf("概觀", "日誌", "設定")) break
+                SystemClock.sleep(200)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            assertTrue("底欄缺少原有分頁：$tabs", tabs.containsAll(listOf("概觀", "日誌", "設定")))
             assertFalse("停用後仍有模組分頁：$tabs", "模組" in tabs)
             click("日誌")
             click("設定")

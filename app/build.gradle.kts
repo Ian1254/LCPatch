@@ -31,11 +31,14 @@ android {
         if (name == "screenshotTest") kotlin.srcDir("src/test/java/com/filepermwebui")
     }
     namespace = "com.lcpatch"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.lcpatch"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 28
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -70,6 +73,12 @@ android {
         resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
     }
     buildTypes {
+        debug {
+            if (providers.gradleProperty("preview").orNull.toBoolean()) {
+                applicationIdSuffix = ".preview"
+                manifestPlaceholders["appLabel"] = "LCPatch Preview"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -93,28 +102,34 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.documentfile:documentfile:1.1.0")
-    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-icons-android:0.9.3")
-    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.3")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+    screenshotTestImplementation(composeBom)
+    val miuix = "0.9.5-rc07"
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-icons-symbol-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:$miuix")
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuix")
     implementation("dev.chrisbanes.haze:haze:2.1.0")
     implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("org.tukaani:xz:1.10")
     implementation("at.yawk.lz4:lz4-java:1.10.3")
-    implementation("androidx.compose.material:material-icons-core:1.7.8")
     compileOnly("io.github.libxposed:api:102.0.0")
     implementation("io.github.libxposed:service:102.0.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.10.0")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.0")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20240303")
     testImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    testImplementation("androidx.compose.ui:ui-tooling:1.10.0")
+    testImplementation("androidx.compose.ui:ui-tooling")
     screenshotTestImplementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
-    screenshotTestImplementation("androidx.compose.ui:ui-tooling:1.10.0")
+    screenshotTestImplementation("androidx.compose.ui:ui-tooling")
     screenshotTestImplementation("junit:junit:4.13.2")
     screenshotTestImplementation("org.json:json:20240303")
 }

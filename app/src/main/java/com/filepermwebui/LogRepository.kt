@@ -89,7 +89,7 @@ class LogRepository(private val context: Context) {
         }
         val folder = File(context.cacheDir, "diagnostics").apply { mkdirs() }
         val file = File(folder, name).apply { writeBytes(bytes) }
-        return FileProvider.getUriForFile(context, "com.lcpatch.files", file)
+        return FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.files", file)
     }
 
     fun shareIntent(): Intent {
