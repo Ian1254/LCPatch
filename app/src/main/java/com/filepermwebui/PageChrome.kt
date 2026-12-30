@@ -69,12 +69,16 @@ internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, entry: ()
     Spacer(Modifier.matchParentSize().onGloballyPositioned { bounds = it.boundsInWindow() })
     LaunchedEffect(open, bounds.isEmpty) { if (open && !bounds.isEmpty) mounted.value = true }
     if (!mounted.value) return
-    val items = entry()
+    // The Scaffold hosts this content in a different composition. Read the current
+    // data there even if the first frame showed only the loading placeholder.
+    val items by rememberUpdatedState(entry())
+    val expanded by rememberUpdatedState(open)
+    val onDismiss by rememberUpdatedState(dismiss)
     PopupLayout(visible = mounted, enableWindowDim = false, enableBackHandler = false,
         enterTransition = EnterTransition.None, exitTransition = ExitTransition.None,
         renderInRootScaffold = true, enableTouchBlocking = open) {
         Box(Modifier.fillMaxSize()) {
-            GlassDropdownPopup(entry = items, show = open, onDismissRequest = dismiss,
+            GlassDropdownPopup(entry = items, show = expanded, onDismissRequest = onDismiss,
                 anchorBounds = bounds, backdrop = scene, onDismissFinished = { mounted.value = false })
         }
     }

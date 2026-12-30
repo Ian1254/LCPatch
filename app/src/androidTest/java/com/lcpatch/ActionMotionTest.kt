@@ -1,6 +1,11 @@
 package com.lcpatch
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import top.yukonga.miuix.kmp.basic.Scaffold
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -15,6 +20,28 @@ import org.junit.Test
 
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {
+        val loading = mutableStateOf(true)
+        val open = mutableStateOf(true)
+        var downloads = 0
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Scaffold { _ ->
+                    Box(Modifier.size(200.dp, 56.dp)) {
+                        SystemPackMenu(open.value, emptyList(), loading.value, null, "尚未選擇", null,
+                            { open.value = false }, { downloads++ }, {})
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("正在讀取漢化包…").assertIsDisplayed().assertIsNotEnabled()
+        ui.runOnIdle { loading.value = false }
+        ui.onNodeWithText("正在讀取漢化包…").assertDoesNotExist()
+        ui.onNodeWithText("下載漢化").assertIsDisplayed().performClick()
+        ui.onNodeWithText("下載漢化").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(1, downloads) }
+    }
 
     @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {
         val checked = mutableStateOf(false)

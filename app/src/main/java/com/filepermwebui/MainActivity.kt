@@ -217,7 +217,7 @@ class MainActivity : ComponentActivity() {
         var changingTargetLanguage by taskState.changingTargetLanguage
         var downloadedPacks by remember { mutableStateOf<List<DownloadedTranslation>>(emptyList()) }
         var packMenuOpen by rememberSaveable { mutableStateOf(false) }
-        var packMenuLoading by remember { mutableStateOf(true) }
+        var packMenuLoading by remember(packMenuOpen, rootMode) { mutableStateOf(packMenuOpen) }
         var packDeleteMode by rememberSaveable { mutableStateOf(false) }
         var packDeleteSelection by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
         var confirmPackDelete by rememberSaveable { mutableStateOf(false) }
@@ -740,16 +740,15 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(packMenuOpen, rootMode) {
             if (packMenuOpen) {
-                packMenuLoading = true
                 try {
                     downloadedPacks = translations.downloaded()
+                    packMenuLoading = false
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     packMenuOpen = false
                     taskState.error("無法讀取已下載漢化：${error.message}")
                 }
-                finally { packMenuLoading = false }
             }
         }
         LaunchedEffect(page, resumeRevision, applying, installingEntryKey, rootMode) {
@@ -1073,10 +1072,7 @@ class MainActivity : ComponentActivity() {
                                 workProgress = applyProgress,
                                 onChoosePack = {
                                     // A focused trigger may receive Enter again while its popup is open.
-                                    if (!packMenuOpen) {
-                                        packMenuLoading = true
-                                        packMenuOpen = true
-                                    }
+                                    packMenuOpen = true
                                 },
                                 selectedPack = if(!rootMode) downloadedPacks.firstOrNull {it.path == selectedStellarPath} else null,
                                 hasPackUpdate = catalog.any {
