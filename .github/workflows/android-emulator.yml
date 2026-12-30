@@ -34,7 +34,8 @@ jobs:
       - name: Run Android 15 tests
         run: |
           set -euo pipefail
-          image='system-images;android-35;default;x86_64'
+          # This image includes ARM64 translation for the same native libraries as the preview.
+          image='system-images;android-35;google_apis;x86_64'
           sdkmanager 'emulator' "$image"
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
@@ -46,9 +47,9 @@ jobs:
           fi
           test -f "$ANDROID_AVD_HOME/rootless.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x rootless
-          # Keep hardware-accelerated Android UI tests on SwiftShader GLES, without Vulkan.
+          # Use ANGLE over SwiftShader for GLES. The guest still uses its hardware renderer.
           free -h
-          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 3072 -gpu swiftshader -feature -Vulkan > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd rootless -no-window -no-audio -no-boot-anim -no-snapshot -cores 2 -memory 3072 -gpu swangle -feature -Vulkan > emulator.log 2>&1 &
           pid=$!
           cleanup() {
             free -h; adb devices; tail -10 emulator.log
