@@ -55,7 +55,7 @@ class NavigationGestureTest {
 
     private fun checkTabSpacing() {
         val tabs = listOf("概觀", "日誌", "設定").map { tab(it).getUnclippedBoundsInRoot() }
-        check(tabs.all { it.width >= 48.dp && it.height >= 48.dp }) { "Small tab: $tabs" }
+        check(tabs.all { it.right - it.left >= 48.dp && it.bottom - it.top >= 48.dp }) { "Small tab: $tabs" }
         check(tabs.zipWithNext().all { (a, b) -> b.left - a.right in 7.dp..9.dp && a.top == b.top }) { "Tab spacing: $tabs" }
     }
 

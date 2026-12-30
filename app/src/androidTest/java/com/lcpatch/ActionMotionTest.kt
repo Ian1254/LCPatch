@@ -73,7 +73,8 @@ class ActionMotionTest {
         }
         val back = ui.onNodeWithContentDescription("返回").getUnclippedBoundsInRoot()
         val delete = ui.onNodeWithContentDescription("刪除已選漢化包").assertIsNotEnabled().getUnclippedBoundsInRoot()
-        check(back.width == delete.width && back.height == delete.height && back.top == delete.top && back.height >= 47.dp) {
+        check(back.right - back.left == delete.right - delete.left && back.top == delete.top &&
+            back.bottom == delete.bottom && back.bottom - back.top >= 47.dp) {
             "Uneven toolbar: $back / $delete"
         }
         ui.onNodeWithContentDescription("選取 測試漢化").assertIsOff().performClick().assertIsOn()
