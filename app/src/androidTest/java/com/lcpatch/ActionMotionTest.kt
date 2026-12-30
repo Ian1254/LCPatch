@@ -5,6 +5,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Scaffold
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +28,84 @@ import org.junit.Test
 
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun actionAndOptionTextHaveContrastInBothThemes() {
+        fun checkContrast(label: String, ink: Color, surface: Color) {
+            val a = ink.compositeOver(surface).luminance()
+            val b = surface.luminance()
+            val ratio = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
+            check(ratio >= 4.5f) { "$label contrast $ratio" }
+        }
+        val mode = mutableStateOf("light")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, mode.value) {
+                val colors = MiuixTheme.colorScheme
+                val palette = systemSurfacePalette()
+                checkContrast("${mode.value} primary", Color.White, ActionFill)
+                checkContrast("${mode.value} text action", palette.actionInk, colors.surfaceContainer)
+                checkContrast("${mode.value} selected", colors.onSurface, palette.selected)
+                checkContrast("${mode.value} unselected", colors.onSurface, colors.surface)
+                checkContrast("${mode.value} tab", colors.onSurface.copy(alpha = .68f), colors.surfaceContainer)
+            }
+        }
+        ui.runOnIdle { mode.value = "dark" }
+        ui.waitForIdle()
+    }
+
+    @Test fun pressingATabAndCancellingRestoresItsAppearanceWithoutNavigating() {
+        val selection = mutableStateOf(0)
+        lateinit var keyboard: () -> Unit
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                val manager = LocalInputModeManager.current
+                keyboard = { manager.requestInputMode(InputMode.Keyboard) }
+                SystemBottomNavigation(selection.value, listOf("概觀", "日誌", "設定"),
+                    listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings), floating = true) { selection.value = it }
+            }
+        }
+        val tab = ui.onNodeWithText("日誌")
+        fun background() = tab.captureToImage().toPixelMap().run { this[width / 6, height / 2] }
+        val initial = background()
+        val bounds = tab.getUnclippedBoundsInRoot()
+        tab.performTouchInput { down(center) }
+        ui.mainClock.advanceTimeBy(240)
+        assertNotEquals(initial, background())
+        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
+        tab.performTouchInput { cancel() }
+        ui.mainClock.advanceTimeBy(320)
+        assertEquals(initial, background())
+        tab.assertIsNotSelected()
+        ui.runOnIdle { keyboard() }
+        tab.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        tab.performKeyInput { pressKey(Key.Enter) }.assertIsSelected()
+    }
+
+    @Test fun populatedPackMenuKeepsNamesAndSelectionSeparate() {
+        val packs = listOf(DownloadedTranslation("OurPlay 神人漢化", "ourplay", version = "189"),
+            DownloadedTranslation("零協會漢化", "llc", version = "2026111901"))
+        val open = mutableStateOf(false)
+        var applied: DownloadedTranslation? = null
+        val state = OverviewUiState(packs[0].name, "繁體", "日本語", true, false, true, "1", false,
+            "", "", "", true, true, 1, "", packs[0].version)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                Scaffold { _ ->
+                    SystemTranslationPanel(state, {}, {}, {}, onChoosePack = { open.value = true }, packMenu = {
+                        SystemPackMenu(open.value, packs, false, packs[0].path, state.name, state.packVersion,
+                            { open.value = false }, {}, { applied = it })
+                    })
+                }
+            }
+        }
+        val trigger = ui.onNodeWithText(packs[0].name)
+        val bounds = trigger.getUnclippedBoundsInRoot()
+        trigger.performClick()
+        val first = ui.onNode(hasText(packs[0].name) and isSelected()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val second = ui.onNodeWithText(packs[1].name).assertIsDisplayed().assertIsNotSelected()
+        check(first.top >= bounds.bottom && second.getUnclippedBoundsInRoot().top >= first.bottom)
+        second.performClick()
+        ui.runOnIdle { assertEquals(packs[1], applied) }
+    }
 
     @Test fun logDaysStartCollapsedAndToggleIndependently() {
         val events = listOf(LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載", ""),

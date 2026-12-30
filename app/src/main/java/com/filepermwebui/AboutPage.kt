@@ -53,7 +53,7 @@ internal fun LazyListScope.aboutContent(gameVersion: String, rootMode: Boolean) 
             "LSPosed 整合" to "libxposed API 102",
             "繁簡轉換" to "opencc4j 1.14.0",
             "介面元件" to "compose-miuix-ui",
-            "介面風格" to LocalSystemUiStyle.current.label,
+            "介面風格" to "HyperOS 4",
             "目標架構" to "arm64-v8a",
             "儲存位置" to if (rootMode) "/sdcard/LCPatch" else "應用程式專用空間",
         )
@@ -81,7 +81,7 @@ internal fun LazyListScope.aboutContent(gameVersion: String, rootMode: Boolean) 
 @Composable
 private fun AboutHeader() {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(horizontal = CardInset, vertical = PageGap),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(

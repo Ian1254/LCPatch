@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -59,14 +60,16 @@ private fun AppearanceGroup(
     val palette = systemSurfacePalette()
     val shape = RoundedCornerShape(top.yukonga.miuix.kmp.basic.ButtonDefaults.CornerRadius)
     val current = options.firstOrNull { it.first == value } ?: options.first()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, Modifier.semantics { heading() }, fontSize = 16.sp, lineHeight = 22.sp, color = colors.onSurface)
-        // Let the longest label set the height of every target in this group.
+    Text(title, Modifier.semantics { heading() }, fontSize = 16.sp, lineHeight = 22.sp, color = colors.onSurface)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Measure four characters at the actual label size (font scaling may be nonlinear).
+        val needsRoom = options.size == 3 && (maxWidth - 16.dp) / 3 < with(LocalDensity.current) { 14.sp.toDp() * 4 + 10.dp }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { (id, label) ->
                 val selected = current.first == id
-                Box(Modifier.weight(1f).fillMaxHeight().clip(shape)
+                val weight = if (needsRoom && id == "system") 1.32f else 1f
+                Box(Modifier.weight(weight).fillMaxHeight().clip(shape)
                     .background(if (selected) palette.selected else colors.surface)
                     .border(if (selected) 2.dp else 1.dp, if (selected) palette.actionInk else colors.dividerLine, shape)
                     .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(id) })) {
@@ -94,7 +97,7 @@ private fun ThemePreview(mode: String) {
     val shape = RoundedCornerShape(7.dp)
     val outline = MiuixTheme.colorScheme.onSurface.copy(alpha = .48f)
     val accent = MiuixTheme.colorScheme.primary
-    Canvas(Modifier.padding(horizontal = 18.dp).size(32.dp, 48.dp).clip(shape).border(1.dp, outline, shape)) {
+    Canvas(Modifier.size(32.dp, 48.dp).clip(shape).border(1.dp, outline, shape)) {
         if (mode != "dark") drawThemeScreen(Color.White, Color.Black, accent)
         if (mode != "light") clipRect(left = if (mode == "system") center.x else 0f) {
             drawThemeScreen(Color.Black, Color.White, accent)

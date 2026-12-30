@@ -166,6 +166,8 @@ internal val CardInset = 16.dp
 internal val PageGap = 12.dp
 private val IconGap = 8.dp
 private val ActionHeight = 50.dp
+// Use the darker action blue behind white type, including the filled part of a progress button.
+internal val ActionFill = Color(0xFF1B65CE)
 
 @Composable internal fun systemPageGutter(): Dp =
     maxOf(PageGap, (LocalConfiguration.current.screenWidthDp.dp - 600.dp) / 2)
@@ -310,7 +312,8 @@ private val ActionHeight = 50.dp
 
 @Composable internal fun SystemButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit) {
-    MiuixButton(onClick, modifier, enabled, minHeight = ActionHeight, colors = ButtonDefaults.buttonColorsPrimary(), content = content)
+    MiuixButton(onClick, modifier, enabled, minHeight = ActionHeight,
+        colors = ButtonDefaults.buttonColorsPrimary(color = ActionFill, contentColor = Color.White), content = content)
 }
 
 @Composable internal fun SystemSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -489,7 +492,8 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val color by animateColorAsState(if (selected) selectedInk else ink.copy(alpha = .68f), tween(150), label = "tab ink")
     val feedback by animateFloatAsState(when { pressed -> .12f; focused || hovered -> .08f; else -> 0f },
         tween(if (pressed) 80 else 160), label = "tab feedback")
-    Column(Modifier.weight(1f).height(height).clip(CircleShape).background(ink.copy(alpha = feedback))
+    val focusRing = if (focused) Modifier.border(2.dp, systemSurfacePalette().actionInk, CircleShape) else Modifier
+    Column(Modifier.weight(1f).height(height).clip(CircleShape).background(ink.copy(alpha = feedback)).then(focusRing)
         .selectable(selected, interactionSource = source, indication = null, role = Role.Tab, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
@@ -594,7 +598,9 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
 @Composable internal fun SystemLogGuide(total: Int, errors: Int, warnings: Int) {
     var details by remember { mutableStateOf(false) }
     SystemCard {
-        SystemArrowPreference("診斷與記錄說明",last=true,value=if(total==0) "尚無記錄" else "共 $total 筆",onClick={details=true})
+        SystemArrowPreference("診斷與記錄說明", last = true,
+            summary = if (total == 0) "啟動遊戲後可下拉重新整理，或從右上角匯出診斷文件。" else null,
+            value = if (total == 0) "尚無記錄" else "共 $total 筆", onClick = { details = true })
     }
     if(details) SystemModal("診斷與記錄說明",{details=false}) {
         Column(Modifier.padding(horizontal=24.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -647,7 +653,7 @@ internal fun LazyListScope.logPage(events: List<LogEvent>, expandedDays: List<St
                 Text(group.label, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 val secondary = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 Text("${group.events.size} 筆", fontSize = 13.sp, color = secondary)
-                Icon(AppSymbols.Chevron, null, Modifier.size(18.dp).graphicsLayer { rotationZ = rotation }, tint = secondary)
+                Icon(AppSymbols.Chevron, null, Modifier.width(10.dp).requiredSize(18.dp).graphicsLayer { rotationZ = rotation }, tint = secondary)
             }
         }
         if (expanded) itemsIndexed(group.events) { index, event -> SystemLogRecord(event, index == group.events.lastIndex) }
@@ -725,21 +731,21 @@ internal data class OverviewUiState(
                     packMenu()
                 }
                 if (selected || workProgress != null) {
-                        val healthy=state.enabled && (!state.rootMode || state.ready && state.fontReady)
-                        val loading = workProgress != null || (state.enabled && state.checkingRuntime)
-                        SystemStatusLabel(
-                            text = when {
-                                workProgress != null -> "正在套用"
-                                !state.enabled -> "已停用"
-                                state.checkingRuntime -> "正在檢查"
-                                healthy -> "已啟用"
-                                else -> "需要重新套用"
-                            },
-                            positive=if(loading) null else healthy,
-                            loading=loading)
+                    val healthy = state.enabled && (!state.rootMode || state.ready && state.fontReady)
+                    val loading = workProgress != null || (state.enabled && state.checkingRuntime)
+                    SystemStatusLabel(
+                        text = when {
+                            workProgress != null -> "正在套用"
+                            !state.enabled -> "已停用"
+                            state.checkingRuntime -> "正在檢查"
+                            healthy -> "已啟用"
+                            else -> "需要重新套用"
+                        },
+                        positive = if (loading) null else healthy,
+                        loading = loading)
                 }
             }
-            FlowRow(Modifier.padding(bottom = CardInset), horizontalArrangement = Arrangement.spacedBy(IconGap)) {
+            FlowRow(Modifier.padding(top = 4.dp, bottom = CardInset), horizontalArrangement = Arrangement.spacedBy(IconGap)) {
                 Text(if(selectedPack != null && !selected) packVersionLabel(selectedPack.version) else if(selectedPack != null && selectedPack.name != state.name) "${selectedPack.name} · ${packVersionLabel(selectedPack.version)}" else if(selected) packVersionLabel(state.packVersion) else "下載漢化包後即可直接套用。",
                     fontSize = 13.sp, lineHeight = 20.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 if (hasPackUpdate || downloadedUpdate != null) Text(
@@ -833,7 +839,7 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
 /** Shared action states preserve readable text at large system font sizes. */
 @Composable internal fun SystemProgressActionButton(text: String, progress: Float? = null, busy: Boolean = false,
     enabled: Boolean = true, onClick: () -> Unit) {
-    val primary = MiuixTheme.colorScheme.primary
+    val primary = ActionFill
     val fraction = progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val ink = MiuixTheme.colorScheme.onSurface
     val fillColor = if (busy) primary.copy(alpha=.14f).compositeOver(MiuixTheme.colorScheme.surfaceContainer)
