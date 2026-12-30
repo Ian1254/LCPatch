@@ -9,7 +9,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalLayoutDirection
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.GameConsole
-import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.MoreCircle
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
@@ -123,7 +123,7 @@ internal object AppSymbols {
     val Back by lazy { MiuixIcons.Symbol.Back.toImageVector() }
     val Download by lazy { MiuixIcons.Symbol.Download.toImageVector() }
     val Chevron by lazy { MiuixIcons.Symbol.ChevronForward.toImageVector() }
-    val More by lazy { MiuixIcons.Symbol.More.toImageVector() }
+    val More by lazy { MiuixIcons.Symbol.MoreCircle.toImageVector() }
     val Mods by lazy { MiuixIcons.Symbol.GameConsole.toImageVector() }
     val Delete by lazy { MiuixIcons.Symbol.Delete.toImageVector() }
 }

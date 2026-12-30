@@ -91,7 +91,7 @@ jobs:
           if adb shell run-as com.lcpatch ls cache/navigation-expanded.png >/dev/null 2>&1; then screenshot navigation-expanded; fi
           frames() {
             local scene="$1" count=8
-            case "$scene" in hold) count=5;; switch|back) count=12;; *-float|*-rest) count=9;; esac
+            case "$scene" in hold) count=5;; switch|back) count=12;; *-float|*-rest) count=15;; esac
             for frame in $(seq -f '%02g' 0 "$count") end; do
               screenshot "navigation-$scene-$frame" || screenshot "navigation-$scene-$frame"
             done

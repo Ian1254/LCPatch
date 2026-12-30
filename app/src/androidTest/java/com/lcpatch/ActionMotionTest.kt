@@ -168,10 +168,18 @@ class ActionMotionTest {
                 ui.mainClock.autoAdvance = false
                 try {
                     ui.onRoot().capturePage("$name-00")
-                    ui.runOnUiThread { list.requestScrollToItem(if (enter) 2 else 0) }
-                    for (i in 1..9) {
-                        ui.mainClock.advanceTimeBy(48)
-                        ui.onRoot().capturePage("$name-0$i")
+                    // Step the real list through the title band, then hold it still
+                    // long enough to see the entire fade after returning to the top.
+                    val distance = with(ui.density) { 112.dp.roundToPx() }
+                    for (i in 1..15) {
+                        repeat(3) { sub ->
+                            val step = (i - 1) * 3 + sub + 1
+                            if (step <= 18) ui.runOnUiThread {
+                                list.requestScrollToItem(0, distance * (if (enter) step else 18 - step) / 18)
+                            }
+                            ui.mainClock.advanceTimeByFrame()
+                        }
+                        ui.onRoot().capturePage("$name-${i.toString().padStart(2, '0')}")
                     }
                 } finally { ui.mainClock.autoAdvance = true }
                 ui.runOnIdle { assertEquals(enter, list.canScrollBackward) }
