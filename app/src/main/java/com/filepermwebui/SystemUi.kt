@@ -1,6 +1,10 @@
 package com.lcpatch
 
 import top.yukonga.miuix.kmp.basic.Checkbox
+import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.GameConsole
@@ -285,7 +289,15 @@ internal data class SystemSurfacePalette(val menu: Color,val sheet: Color,val do
 
 @Composable internal fun SystemSwitchPreference(title: String, summary: String? = null, modifier: Modifier = Modifier,
     enabled: Boolean = true, checked: Boolean, last: Boolean = false, onCheckedChange: (Boolean) -> Unit) {
-    MiuixSwitchPreference(checked, onCheckedChange, title, modifier.preferenceDivider(last), summary = summary,
+    // RC07 makes the row and its thumb separately clickable. Keep both touch paths,
+    // but expose a single named switch (including its state) to accessibility services.
+    val row = modifier.preferenceDivider(last).clearAndSetSemantics {
+        this[SemanticsProperties.Text] = listOfNotNull(AnnotatedString(title), summary?.let { AnnotatedString(it) })
+        role = Role.Switch
+        toggleableState = ToggleableState(checked)
+        if (enabled) onClick { onCheckedChange(!checked); true } else disabled()
+    }
+    MiuixSwitchPreference(checked, onCheckedChange, title, row, summary = summary,
         enabled = enabled, insideMargin = PaddingValues(horizontal = preferenceInset(), vertical = 14.dp))
 }
 
@@ -311,17 +323,10 @@ internal data class SystemSurfacePalette(val menu: Color,val sheet: Color,val do
 internal class ModalDecision {
     var shown by mutableStateOf(true)
         private set
-    private var pending: (() -> Unit)? = null
-
     fun choose(action: () -> Unit) {
         if (!shown) return
         shown = false
-        pending = action
-    }
-
-    fun finish() {
-        val action = pending ?: return
-        pending = null
+        // Activity recreation can cancel an exit animation. Commit the intent now.
         action()
     }
 }
@@ -335,8 +340,10 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val shown = decision.shown
     val latestDismiss by rememberUpdatedState(onDismiss)
     val chrome = LocalPageChrome.current
-    val close = remember { { decision.choose { latestDismiss() } } }
-    val finished = remember { decision::finish }
+    val window = alert || chrome == null
+    val close = remember(window) { { decision.choose { if (window) latestDismiss() } } }
+    // Only informational sheets defer their removal to preserve the slide-out.
+    val finished = remember { { if (!decision.shown) latestDismiss() } }
     val body: @Composable () -> Unit = {
         CompositionLocalProvider(LocalSystemModalClose provides close, LocalModalDecision provides decision) {
             Column(Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * .78f)
@@ -346,7 +353,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
     val inset = DpSize(0.dp, 16.dp)
     when {
         alert || chrome == null -> WindowDialog(show = shown, title = title, insideMargin = inset,
-            onDismissRequest = close, onDismissFinished = finished, content = body)
+            onDismissRequest = close, content = body)
         chrome.glass != null -> GlassBottomSheet(show = shown, title = title, backdrop = chrome.glass,
             insideMargin = inset, onDismissRequest = close, onDismissFinished = finished) { body() }
         chrome.haze != null -> {
@@ -462,7 +469,7 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
 
 @Composable internal fun SystemBottomNavigation(index: Int, labels: List<String>, icons: List<ImageVector>, floating: Boolean,
     backdrop: Backdrop? = null, hazeState: HazeState? = null, targetIndex: Int = index, onSelected: (Int) -> Unit) {
-    if(!floating) { SystemStandardBottomNavigation(targetIndex,labels,icons,onSelected,backdrop,hazeState); return }
+    if(!floating) { SystemStandardBottomNavigation(targetIndex,labels,icons,onSelected); return }
     val dark = LocalSystemUiDark.current
     val density = LocalDensity.current
     val large = density.fontScale > 1.4f
@@ -917,9 +924,7 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
     }
 }
 
-/** Released Miuix container and resting item treatment, with no pressed tint or ripple. */
-@Composable internal fun SystemStandardBottomNavigation(index: Int, labels: List<String>, icons: List<ImageVector>, onSelected: (Int)->Unit,
-    backdrop: Backdrop? = null,hazeState: HazeState? = null) {
+@Composable internal fun SystemStandardBottomNavigation(index: Int, labels: List<String>, icons: List<ImageVector>, onSelected: (Int)->Unit) {
     top.yukonga.miuix.kmp.basic.NavigationBar(color=MiuixTheme.colorScheme.surfaceContainer) {
         labels.forEachIndexed { i,label ->
             NavigationBarItem(selected = i == index, onClick = { onSelected(i) }, icon = icons[i], label = label)
@@ -971,20 +976,19 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
         onSelectedIndexChange={index ->TranslationRepository.CONVERSIONS.getOrNull(index)?.let(onConversion)})
 }
 
-@Composable internal fun SystemDeletePackIcon(enabled: Boolean,onClick: ()->Unit) {
-    Box(Modifier.size(48.dp).alpha(if(enabled) 1f else .4f).clip(CircleShape).clickable(enabled=enabled,role=Role.Button,onClick=onClick).semantics {contentDescription="刪除漢化包"},contentAlignment=Alignment.Center) {
-        top.yukonga.miuix.kmp.basic.Icon(AppSymbols.Delete,"刪除漢化包",Modifier.size(24.dp),
-            tint=MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    }
-}
-
 @Composable internal fun SystemPackDeleteActions(selecting: Boolean,busy: Boolean,hasPacks: Boolean,hasSelection: Boolean,allSelected: Boolean,
     enter: ()->Unit,selectAll: ()->Unit,confirm: ()->Unit) {
     Row(verticalAlignment=Alignment.CenterVertically) {
         if(selecting) SystemTextButton(if(allSelected) "取消全選" else "全選",selectAll,enabled=!busy && hasPacks)
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled=!busy && if(selecting) hasSelection else hasPacks,role=Role.Button,
-            onClick=if(selecting) confirm else enter).semantics {contentDescription=if(selecting) "刪除已選漢化包" else "批量刪除漢化包"},Alignment.Center) {
-            Icon(AppSymbols.Delete,null,Modifier.size(24.dp),tint=MiuixTheme.colorScheme.onSurface.copy(alpha=if(busy || !hasPacks || selecting && !hasSelection) .38f else 1f))
+        val enabled = !busy && hasPacks && (!selecting || hasSelection)
+        MiuixIconButton(onClick = if (selecting) confirm else enter, enabled = enabled,
+            minHeight = 48.dp, minWidth = 48.dp, cornerRadius = 24.dp,
+            modifier = Modifier.semantics {
+                contentDescription = if (selecting) "刪除已選漢化包" else "批量刪除漢化包"
+                role = Role.Button
+                if (!enabled) disabled()
+            }) {
+            Icon(AppSymbols.Delete, null, Modifier.size(24.dp), tint = MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .38f))
         }
     }
 }
@@ -1046,12 +1050,7 @@ internal fun formatApplyProgress(progress: ApplyProgress): String =
                     verticalAlignment=Alignment.CenterVertically) {
                     Text(if(channel=="beta") "測試版" else "正式版",fontSize=14.sp,lineHeight=20.sp,color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Spacer(Modifier.width(6.dp))
-                    val ink=MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    Box(Modifier.size(16.dp).drawBehind {
-                        val path=Path().apply {moveTo(size.width*.25f,size.height*.32f);lineTo(size.width*.5f,size.height*.1f);lineTo(size.width*.75f,size.height*.32f)
-                            moveTo(size.width*.25f,size.height*.68f);lineTo(size.width*.5f,size.height*.9f);lineTo(size.width*.75f,size.height*.68f)}
-                        drawPath(path,ink,style=androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx(),cap=StrokeCap.Round))
-                    })
+                    DropdownArrowEndAction(MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 }
                 PageDropdown(open, { open = false }) {
                     DropdownEntry(listOf(

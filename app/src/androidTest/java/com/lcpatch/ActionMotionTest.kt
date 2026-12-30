@@ -16,6 +16,23 @@ import org.junit.Test
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun switchRowHasOneNamedStateAndOneAccessibleAction() {
+        val checked = mutableStateOf(false)
+        var changes = 0
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemSwitchPreference("背景模糊", summary = "測試說明", checked = checked.value) {
+                    changes++
+                    checked.value = it
+                }
+            }
+        }
+        ui.onAllNodes(isToggleable()).assertCountEquals(1)
+        ui.onNodeWithText("背景模糊").assertIsOff().performSemanticsAction(SemanticsActions.OnClick)
+        ui.onNodeWithText("測試說明").assertIsOn()
+        ui.runOnIdle { assertEquals(1, changes) }
+    }
+
     @Test fun cancelWinsEvenWhenConfirmArrivesDuringExit() {
         val results = mutableListOf<String>()
         ui.setContent {

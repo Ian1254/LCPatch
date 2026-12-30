@@ -7,18 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MenuDecisionTest {
-    @Test fun firstDecisionIsDeliveredOnceAfterExit() {
+    @Test fun firstDecisionIsCommittedOnceWithoutWaitingForExit() {
         for (first in listOf("cancel", "confirm")) {
             val decision = ModalDecision()
             val actions = mutableListOf<String>()
-            decision.finish() // A host may report its initial hidden state.
             assertTrue(decision.shown)
-            decision.choose { actions.add(first) }
+            decision.choose {
+                actions.add(first)
+                decision.choose { actions.add("reentrant click") }
+            }
+            assertEquals(listOf(first), actions)
             decision.choose { actions.add("late click") }
             assertFalse(decision.shown)
-            assertTrue(actions.isEmpty())
-            decision.finish()
-            decision.finish()
             assertEquals(listOf(first), actions)
         }
     }

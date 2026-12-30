@@ -104,9 +104,15 @@ class NavigationGestureTest {
     }
 
     @Test fun packDropdownAndInnerPageBackReturnToOverview() = withNavigation("floating", blur = true) {
-        ui.onNodeWithText("選擇漢化包").performClick()
-        ui.waitUntil(6000) { ui.onAllNodesWithText("下載漢化").fetchSemanticsNodes().size >= 2 }
-        ui.onAllNodesWithText("下載漢化").onLast().performClick()
+        ui.onNodeWithText("選擇漢化包").assertIsEnabled().performClick()
+        // The background shortcut may be off-screen. Only popup items are selectable.
+        val option = hasText("下載漢化") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+        try {
+            ui.waitUntil(6000) { ui.onAllNodes(option).fetchSemanticsNodes().isNotEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError("Missing download menu item: ${ui.onRoot().printToString()}", timeout)
+        }
+        ui.onNode(option).assertIsDisplayed().performClick()
         ui.onNodeWithContentDescription("返回").assertIsDisplayed().performClick()
         tab("概觀").assertIsSelected()
     }
