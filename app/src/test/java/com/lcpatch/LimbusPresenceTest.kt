@@ -10,8 +10,48 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONObject
 
 class LimbusPresenceTest {
+    @Test fun activityRequiresReadyAndItsOwnAcknowledgement() {
+        val request = DiscordActivityRequest(73, 1798635134042L)
+        assertNull(request.publishOnce())
+        request.receive("""{"evt":"READY"}""")
+        val frame = JSONObject(checkNotNull(request.publishOnce()))
+        val args = frame.getJSONObject("args")
+        val activity = args.getJSONObject("activity")
+        assertEquals("SET_ACTIVITY", frame.getString("cmd"))
+        assertEquals(73, args.getInt("pid"))
+        assertEquals(setOf("type", "name", "timestamps"), activity.keys().asSequence().toSet())
+        assertEquals(0, activity.getInt("type"))
+        assertEquals("Limbus Company", activity.getString("name"))
+        assertEquals(1798635134042L, activity.getJSONObject("timestamps").getLong("start"))
+        request.receive("""{"evt":"READY"}""")
+        assertNull(request.publishOnce())
+        val response = JSONObject("""{"cmd":"SET_ACTIVITY","nonce":"different","data":{}}""")
+        request.receive(response.toString())
+        assertEquals(DiscordActivityRequest.Phase.SENT, request.state)
+        response.put("nonce", frame.getString("nonce"))
+        request.receive(response.toString())
+        assertEquals(DiscordActivityRequest.Phase.ACCEPTED, request.state)
+        val clear = JSONObject(request.clearFrame())
+        assertTrue(clear.getJSONObject("args").get("activity") === JSONObject.NULL)
+        assertNotEquals(frame.getString("nonce"), clear.getString("nonce"))
+        request.fail()
+        request.receive(response.toString())
+        assertEquals(DiscordActivityRequest.Phase.FAILED, request.state)
+    }
+
+    @Test fun invalidAndRejectedConnectionsNeverPublish() {
+        for (frame in listOf(null, "bad json", """{"evt":"ERROR"}""")) {
+            val request = DiscordActivityRequest(10, 50L)
+            request.receive(frame)
+            request.receive("""{"evt":"READY"}""")
+            assertEquals(DiscordActivityRequest.Phase.FAILED, request.state)
+            assertNull(request.publishOnce())
+        }
+    }
+
     private class Rpc(var status: Int = 1, val published: Boolean = true) : PresenceRpc {
         var starts = 0
         var polls = 0
@@ -21,20 +61,19 @@ class LimbusPresenceTest {
             starts++
             return published
         }
-        override fun poll(): Int { polls++; return status }
-        override fun clear() { clears++ }
+        override suspend fun poll(): Int { polls++; return status }
+        override suspend fun clear() { clears++ }
     }
 
     @Test fun prerequisitesOverrideAnyPreviousSession() {
         val accepted = PresenceStatus.ACCEPTED
-        assertEquals("此版本未包含 Discord SDK", presenceSummary(false, false, false, accepted))
-        assertEquals("此版本未包含 Discord SDK", presenceSummary(false, true, true, accepted))
-        assertTrue(presenceSummary(true, false, true, accepted).contains("未安裝"))
-        assertTrue(presenceSummary(true, true, false, accepted).contains("Limbus Company 與遊玩時間"))
+        assertTrue(presenceSummary(DiscordAvailability.UNSUPPORTED, true, accepted).contains("更新 Discord"))
+        assertTrue(presenceSummary(DiscordAvailability.MISSING, true, accepted).contains("未安裝"))
+        assertTrue(presenceSummary(DiscordAvailability.AVAILABLE, false, accepted).contains("Limbus Company 與遊玩時間"))
     }
 
     @Test fun summariesDistinguishWaitingForLaunchFromAnAcceptedShare() {
-        fun summary(status: PresenceStatus) = presenceSummary(true, true, true, status)
+        fun summary(status: PresenceStatus) = presenceSummary(DiscordAvailability.AVAILABLE, true, status)
         assertTrue(summary(PresenceStatus.IDLE).contains("從 LCPatch 啟動遊戲"))
         assertTrue(summary(PresenceStatus.WAITING_FOR_GAME).contains("等候遊戲啟動"))
         assertTrue(summary(PresenceStatus.CONNECTING).contains("正在連線"))
@@ -123,6 +162,7 @@ class LimbusPresenceTest {
         }
         assertTrue(result.exceptionOrNull() is IllegalStateException)
         assertEquals(0, rpc.polls)
+        assertEquals(1, rpc.clears)
         assertEquals(PresenceStatus.FAILED, sessions.status.value)
     }
 

@@ -2,23 +2,17 @@ package com.lcpatch
 
 import android.os.Build
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -27,129 +21,77 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-internal fun LazyListScope.aboutContent(gameVersion: String, rootMode: Boolean) {
-    item { AboutHeader() }
-    item {
-        val version = gameVersion.substringBefore(" (").ifBlank { "無法讀取" }
-        AboutDataCard { stacked ->
-            if (stacked) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    VersionField("LCPatch 版本", BuildConfig.VERSION_NAME)
-                    VersionField("遊戲版本", version)
-                }
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    VersionField("LCPatch 版本", BuildConfig.VERSION_NAME, Modifier.weight(1f))
-                    VersionField("遊戲版本", version, Modifier.weight(1f))
-                }
+internal fun LazyListState.aboutProgress(): Float {
+    if (firstVisibleItemIndex > 0) return 1f
+    val height = layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: return 0f
+    return (firstVisibleItemScrollOffset.toFloat() / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+}
+
+// Echo the launcher artwork without running a shader or an idle animation.
+internal fun aboutBackground(state: LazyListState) = Modifier.drawWithCache {
+    val radius = minOf(size.width * .86f, 360.dp.toPx()).coerceAtLeast(1f)
+    val gold = Brush.radialGradient(listOf(Color(0x44FFB944), Color.Transparent),
+        Offset(size.width * .17f, 104.dp.toPx()), radius)
+    val rose = Brush.radialGradient(listOf(Color(0x32F88391), Color.Transparent),
+        Offset(size.width * .96f, 224.dp.toPx()), radius * .86f)
+    onDrawBehind {
+        val opacity = 1f - state.aboutProgress()
+        drawRect(gold, alpha = opacity)
+        drawRect(rose, alpha = opacity)
+    }
+}
+
+internal fun LazyListScope.aboutContent(state: LazyListState, gameVersion: String, rootMode: Boolean, source: () -> Unit) {
+    item(key = "identity") {
+        Column(Modifier.fillMaxWidth().padding(top = 42.dp, bottom = 62.dp)
+            .graphicsLayer { alpha = 1f - ((state.aboutProgress() - .38f) / .4f).coerceIn(0f, 1f) },
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.size(88.dp).squircleSurface(Color.White, cornerRadius = 24.dp)) {
+                Image(painterResource(R.drawable.ic_launcher), null, Modifier.fillMaxSize())
+            }
+            Text("LCPatch", Modifier.padding(top = 12.dp, bottom = 5.dp).semantics { heading() },
+                fontSize = 35.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onSurface)
+            Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+        }
+    }
+    item(key = "project") {
+        GlassCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+            SystemArrowPreference("查看原始碼", value = "GitHub", onClick = source)
+            SystemSecondaryEntry("開放原始碼與致謝") {
+                Text("LCPatch 用於管理 Limbus Company 的漢化包、字型和語言覆蓋。漢化內容與授權條款歸各翻譯組及原作者所有。")
+                AboutValue("介面", "compose-miuix-ui · 0.9.5-rc07")
+                AboutValue("模組整合", "libxposed API 102")
+                AboutValue("繁簡轉換", "opencc4j 1.14.0")
             }
         }
     }
-    item {
-        AboutDetails(
-            "元件與設定",
-            "LSPosed 整合" to "libxposed API 102",
-            "繁簡轉換" to "opencc4j 1.14.0",
-            "介面元件" to "compose-miuix-ui",
-            "介面風格" to "HyperOS 4",
-            "目標架構" to "arm64-v8a",
-            "儲存位置" to if (rootMode) "/sdcard/LCPatch" else "應用程式專用空間",
-        )
-    }
-    item {
-        AboutDetails(
-            "裝置資訊",
-            "機型" to "${Build.MANUFACTURER} ${Build.MODEL}",
-            "裝置代號" to Build.DEVICE,
-            "系統版本" to "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}",
-            "支援架構" to Build.SUPPORTED_ABIS.joinToString().ifBlank { "無法讀取" },
-        )
-    }
-    item {
-        SystemCard(insideMargin = PaddingValues(CardInset)) {
-            AboutHeading("致謝與授權")
-            Text(
-                "感謝翻譯社群與開源專案的貢獻。漢化內容的著作權歸各翻譯組及原作者所有，請依各自的授權條款使用。",
-                fontSize = 15.sp, lineHeight = 24.sp,
-            )
+    item(key = "environment") {
+        GlassCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
+            SystemSecondaryEntry("遊戲與運作環境", last = false) {
+                AboutValue("遊戲版本", gameVersion)
+                AboutValue("運作模式", if (rootMode) "Root ＋ LSPosed" else "無 root · Stellar")
+                AboutValue("儲存目錄", if (rootMode) "/sdcard/LCPatch" else "App 私有儲存空間")
+                AboutValue("目標架構", "arm64-v8a")
+                AboutValue("介面風格", LocalSystemUiStyle.current.label)
+            }
+            SystemSecondaryEntry("裝置資訊") {
+                AboutValue("機型", "${Build.MANUFACTURER} ${Build.MODEL}")
+                AboutValue("裝置", Build.DEVICE)
+                AboutValue("系統版本", "Android ${Build.VERSION.RELEASE} · API ${Build.VERSION.SDK_INT}")
+                AboutValue("架構", Build.SUPPORTED_ABIS.joinToString())
+            }
         }
     }
 }
 
-@Composable
-private fun AboutHeader() {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = CardInset, vertical = PageGap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Image(
-            painter = painterResource(R.drawable.ic_launcher), contentDescription = null,
-            contentScale = ContentScale.Crop, modifier = Modifier.size(80.dp).clip(RoundedCornerShape(24.dp)),
-        )
-        Text(
-            "LCPatch", modifier = Modifier.padding(top = 12.dp).semantics { heading() },
-            fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            "管理 Limbus Company 的社群與自訂漢化包，修正字型並設定語言覆蓋。",
-            modifier = Modifier.widthIn(max = 360.dp).padding(top = 4.dp),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun AboutHeading(title: String) {
-    Text(
-        title, style = MiuixTheme.textStyles.title2,
-        modifier = Modifier.padding(bottom = 12.dp).semantics { heading() },
-    )
-}
-
-@Composable
-private fun AboutDataCard(title: String? = null, content: @Composable (stacked: Boolean) -> Unit) {
-    SystemCard(insideMargin = PaddingValues(CardInset)) {
-        if (title != null) AboutHeading(title)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            content(maxWidth < 272.dp * LocalDensity.current.fontScale)
-        }
-    }
-}
-
-@Composable
-private fun VersionField(label: String, version: String, modifier: Modifier = Modifier) {
-    Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        Text(version, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun AboutDetails(title: String, vararg fields: Pair<String, String>) {
-    AboutDataCard(title) { stacked ->
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for ((label, value) in fields) AboutField(label, value, stacked)
-        }
-    }
-}
-
-@Composable
-private fun AboutField(label: String, value: String, stacked: Boolean) {
-    val field = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
-    val secondary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    if (stacked) {
-        Column(field) {
-            Text(label, color = secondary, fontSize = 14.sp, lineHeight = 20.sp)
-            Text(value, fontSize = 16.sp, lineHeight = 24.sp)
-        }
-    } else {
-        Row(field, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(label, color = secondary, fontSize = 15.sp, lineHeight = 24.sp)
-            Text(value, modifier = Modifier.weight(1f), fontSize = 16.sp,
-                lineHeight = 24.sp, textAlign = TextAlign.End)
-        }
+@Composable private fun AboutValue(label: String, value: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 13.sp)
+        Text(value, fontSize = 16.sp, lineHeight = 23.sp)
     }
 }

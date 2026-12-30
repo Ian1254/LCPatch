@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -34,6 +37,7 @@ import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.progressiveBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -104,6 +108,7 @@ internal fun TopLevelProgressiveBar(
     pageTitles: List<String>,
     pagePosition: Float,
     collapseFraction: Float = 1f,
+    scrolled: Boolean = false,
     actions: @Composable () -> Unit = {}
 ) {
     val hyper = true
@@ -122,7 +127,14 @@ internal fun TopLevelProgressiveBar(
         }
 
         androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().height(barHeight).padding(top=statusInset,start=systemPageGutter() + CardInset,end=systemPageGutter()),
+            Modifier.fillMaxWidth().height(barHeight).drawWithCache {
+                // Keep text behind the title illegible. Fade only below the glyphs,
+                // not across the full height of the status and title bars.
+                val extent = Size(size.width, size.height + GlassTopAppBarDefaults.BandOverhang.toPx())
+                val mask = Brush.verticalGradient(listOf(surface.copy(alpha = .94f), surface.copy(alpha = 0f)),
+                    startY = size.height - 10.dp.toPx(), endY = extent.height)
+                onDrawBehind { drawRect(mask, size = extent) }
+            }.padding(top=statusInset,start=systemPageGutter() + CardInset,end=systemPageGutter()),
             verticalAlignment=Alignment.CenterVertically
         ) {
             Box(Modifier.weight(1f).height(barHeight-statusInset),contentAlignment=Alignment.CenterStart) {
@@ -135,7 +147,9 @@ internal fun TopLevelProgressiveBar(
                         color=MiuixTheme.colorScheme.onSurface,fontSize=26.sp,lineHeight=titleLine,fontWeight=FontWeight.Bold)
                 }
             }
-            Box(contentAlignment=Alignment.Center) {actions()}
+            Box(contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalActionScrolled provides scrolled) { actions() }
+            }
         }
     }
 }

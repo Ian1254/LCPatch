@@ -9,7 +9,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
-import androidx.annotation.Keep
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,15 +18,8 @@ import kotlinx.coroutines.sync.withLock
 
 internal interface PresenceRpc {
     fun publish(id: Long): Boolean
-    fun poll(): Int
-    fun clear()
-}
-
-@Keep
-internal object DiscordBridge : PresenceRpc {
-    external override fun publish(id: Long): Boolean
-    external override fun poll(): Int
-    external override fun clear()
+    suspend fun poll(): Int
+    suspend fun clear()
 }
 
 internal enum class PresenceStatus {
@@ -35,13 +27,12 @@ internal enum class PresenceStatus {
 }
 
 internal fun presenceSummary(
-    supported: Boolean,
-    installed: Boolean,
+    availability: DiscordAvailability,
     sharing: Boolean,
     status: PresenceStatus
 ): String = when {
-    !supported -> "此版本未包含 Discord SDK"
-    !installed -> "Discord 未安裝或已停用"
+    availability == DiscordAvailability.MISSING -> "Discord 未安裝或已停用，請安裝並登入"
+    availability == DiscordAvailability.UNSUPPORTED -> "請更新 Discord，現有版本不支援狀態分享"
     !sharing -> "開啟後，從概觀啟動遊戲時會分享 Limbus Company 與遊玩時間"
     else -> when (status) {
         PresenceStatus.IDLE -> "等待你從 LCPatch 啟動遊戲"
@@ -50,14 +41,14 @@ internal fun presenceSummary(
         PresenceStatus.ACCEPTED -> "Discord 已接受遊戲狀態分享"
         PresenceStatus.GAME_TIMEOUT -> "未偵測到遊戲，請從 LCPatch 再試一次"
         PresenceStatus.TIMED_OUT -> "連線逾時，請從 LCPatch 重新啟動遊戲"
-        PresenceStatus.FAILED -> "分享失敗，請檢查 Discord 登入狀態與 LCPatch 授權"
+        PresenceStatus.FAILED -> "分享失敗，請確認 Discord 已登入，並檢查 Root 或 Stellar 授權"
         PresenceStatus.STOPPED -> "已停止分享，下次從 LCPatch 啟動遊戲時恢復"
     }
 }
 
 private class DiscordTimeout : IllegalStateException("Discord 回應逾時")
 
-// Launches, service commands and SDK callbacks are serialized on the main thread.
+// Session changes run on the main thread; Binder callbacks only update their own request.
 internal class PresenceSessions {
     private val state = MutableStateFlow(PresenceStatus.IDLE)
     val status: StateFlow<PresenceStatus> = state.asStateFlow()
@@ -83,7 +74,7 @@ internal class PresenceSessions {
 
     suspend fun monitor(id: Long, watch: suspend () -> PresenceStatus) {
         try {
-            // A cancelled service may still be finishing a PID read before it clears the singleton client.
+            // Finish clearing the previous activity before publishing a new one.
             client.withLock {
                 if (!isCurrent(id)) return
                 val result = watch()
@@ -105,18 +96,13 @@ private val sessions = PresenceSessions()
 
 internal object LimbusPresence {
     const val KEY = "limbus_discord_presence"
-    val supported get() = BuildConfig.DISCORD_APPLICATION_ID > 0L
     val status: StateFlow<PresenceStatus> = sessions.status
-
-    fun installed(context: Context): Boolean = runCatching {
-        context.packageManager.getApplicationInfo("com.discord", 0).enabled
-    }.getOrDefault(false)
 
     fun stop(context: Context) = stop(context, PresenceStatus.STOPPED)
 
     private fun stop(context: Context, result: PresenceStatus) {
         sessions.stop(result)
-        if (supported) runCatching { context.stopService(Intent(context, LimbusPresenceService::class.java)) }
+        runCatching { context.stopService(Intent(context, LimbusPresenceService::class.java)) }
             .onFailure { warn(context, "discord.stop", it) }
     }
 
@@ -126,15 +112,10 @@ internal object LimbusPresence {
 
     // Called only for an explicit game launch. A missing RPC client must never block the game.
     fun start(activity: Activity) {
-        if (!supported) return
         runCatching {
             if (!activity.getSharedPreferences("app_state", 0).getBoolean(KEY, false)) return
             val id = sessions.begin()
-            check(installed(activity)) { "請先安裝 Discord" }
-            System.loadLibrary("discord_partner_sdk")
-            Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
-                .getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
-            System.loadLibrary("lcpatch_presence")
+            checkNotNull(DiscordEndpoint.resolve(activity))
             val intent = Intent(activity, LimbusPresenceService::class.java).putExtra(EXTRA_SESSION, id)
             checkNotNull(activity.startForegroundService(intent))
         }.onFailure {
@@ -159,8 +140,8 @@ internal suspend fun watchLimbus(
     }
     if (pid <= 0) return PresenceStatus.GAME_TIMEOUT
     report(PresenceStatus.CONNECTING)
-    check(rpc.publish(applicationId)) { "Discord 無法啟動" }
     try {
+        check(rpc.publish(applicationId)) { "Discord 無法啟動" }
         var accepted = false
         var elapsed = 0L
         while (true) {
@@ -190,7 +171,7 @@ class LimbusPresenceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "stop" || !LimbusPresence.supported ||
+        if (intent?.action == "stop" ||
             !getSharedPreferences("app_state", 0).getBoolean(LimbusPresence.KEY, false)) {
             sessions.stop()
             session?.cancel()
@@ -266,7 +247,7 @@ class LimbusPresenceService : Service() {
     }
 
     private suspend fun track(id: Long, readPid: suspend () -> Int) = withContext(Dispatchers.Main.immediate) {
-        watchLimbus(DiscordBridge, BuildConfig.DISCORD_APPLICATION_ID, {
+        watchLimbus(DiscordAppRpc(applicationContext), BuildConfig.DISCORD_APPLICATION_ID, {
             withContext(Dispatchers.IO) { readPid() }
         }, report = { sessions.report(id, it) })
     }

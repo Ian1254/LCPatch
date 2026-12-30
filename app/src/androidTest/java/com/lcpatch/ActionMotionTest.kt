@@ -1,9 +1,16 @@
 package com.lcpatch
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -29,7 +36,7 @@ import org.junit.Test
 class ActionMotionTest {
     @get:Rule val ui = createComposeRule()
 
-    @Test fun actionAndOptionTextHaveContrastInBothThemes() {
+    @Test fun actionsAndLogTextHaveContrastInBothThemes() {
         fun checkContrast(label: String, ink: Color, surface: Color) {
             val a = ink.compositeOver(surface).luminance()
             val b = surface.luminance()
@@ -43,9 +50,9 @@ class ActionMotionTest {
                 val palette = systemSurfacePalette()
                 checkContrast("${mode.value} primary", Color.White, ActionFill)
                 checkContrast("${mode.value} text action", palette.actionInk, colors.surfaceContainer)
-                checkContrast("${mode.value} selected", colors.onSurface, palette.selected)
-                checkContrast("${mode.value} unselected", colors.onSurface, colors.surface)
-                checkContrast("${mode.value} tab", colors.onSurface.copy(alpha = .68f), colors.surfaceContainer)
+                checkContrast("${mode.value} log entry", colors.onSurface, colors.surface)
+                checkContrast("${mode.value} log time", SecondaryInk, colors.surface)
+                checkContrast("${mode.value} disabled explanation", SecondaryInk, colors.surfaceContainer)
             }
         }
         ui.runOnIdle { mode.value = "dark" }
@@ -63,16 +70,16 @@ class ActionMotionTest {
                     listOf(AppSymbols.Home, AppSymbols.Logs, AppSymbols.Settings), floating = true) { selection.value = it }
             }
         }
-        val tab = ui.onNodeWithText("日誌")
+        val tab = ui.onNodeWithContentDescription("日誌")
         fun background() = tab.captureToImage().toPixelMap().run { this[width / 6, height / 2] }
         val initial = background()
         val bounds = tab.getUnclippedBoundsInRoot()
         tab.performTouchInput { down(center) }
         ui.mainClock.advanceTimeBy(240)
         assertNotEquals(initial, background())
-        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
         tab.performTouchInput { cancel() }
         ui.mainClock.advanceTimeBy(320)
+        assertEquals(bounds, tab.getUnclippedBoundsInRoot())
         assertEquals(initial, background())
         tab.assertIsNotSelected()
         ui.runOnIdle { keyboard() }
@@ -129,19 +136,102 @@ class ActionMotionTest {
         ui.onNodeWithText("套用失敗").assertIsDisplayed()
     }
 
-    @Test fun appearanceChoicesKeepSettingsValuesAndSingleSelection() {
+    @Test fun logButtonFloatsOnlyWhenContentScrollsUnderIt() {
+        val list = LazyListState()
+        val theme = mutableStateOf("light")
+        val events = List(20) { LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載 ${20 - it}", "") }
+        val day = groupLogEventsByDate(events, java.time.ZoneId.systemDefault()).single().label
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, theme.value) {
+                val layer = rememberBarBackdrop()
+                val anchor = rememberGlassPopupAnchor()
+                CompositionLocalProvider(LocalPageChrome provides PageChrome(layer, null)) {
+                    SystemCanvas {
+                        LazyColumn(Modifier.fillMaxSize().then(if (layer == null) Modifier else Modifier.layerBackdrop(layer))
+                            .background(MiuixTheme.colorScheme.surface), state = list,
+                            contentPadding = PaddingValues(start = PageGap, top = 92.dp, end = PageGap)) {
+                            logPage(events, listOf(day)) {}
+                        }
+                        TopLevelProgressiveBar(layer, pageTitles = listOf("日誌"), pagePosition = 0f,
+                            scrolled = list.canScrollBackward) { LogMenuButton(anchor, false, false) {} }
+                    }
+                }
+            }
+        }
+        val button = ui.onNodeWithContentDescription("更多日誌操作")
+        val bounds = button.getUnclippedBoundsInRoot()
+        for (mode in listOf("light", "dark")) {
+            ui.runOnIdle { theme.value = mode }
+            for (enter in listOf(true, false)) {
+                val name = "navigation-$mode-" + if (enter) "float" else "rest"
+                ui.waitForIdle()
+                ui.mainClock.autoAdvance = false
+                try {
+                    ui.onRoot().capturePage("$name-00")
+                    // Step the real list through the title band, then hold it still
+                    // long enough to see the entire fade after returning to the top.
+                    val distance = with(ui.density) { 112.dp.roundToPx() }
+                    for (i in 1..15) {
+                        repeat(3) { sub ->
+                            val step = (i - 1) * 3 + sub + 1
+                            if (step <= 18) ui.runOnUiThread {
+                                list.requestScrollToItem(0, distance * (if (enter) step else 18 - step) / 18)
+                            }
+                            ui.mainClock.advanceTimeByFrame()
+                        }
+                        ui.onRoot().capturePage("$name-${i.toString().padStart(2, '0')}")
+                    }
+                } finally { ui.mainClock.autoAdvance = true }
+                ui.runOnIdle { assertEquals(enter, list.canScrollBackward) }
+                assertEquals(bounds, button.assertIsDisplayed().getUnclippedBoundsInRoot())
+                ui.onRoot().capturePage("$name-end")
+            }
+        }
+    }
+
+    @Test fun updateNotesKeepEmphasisAndThreeHighlights() {
+        val notes = "### 漢化包與操作\n- 在**概觀**切換漢化。\n- 顯示**套用進度**。\n- 更新提示。\n- 第四項。"
+        val suppress = mutableStateOf(false)
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemCanvas { Column {
+                    SystemAppUpdatePromptContent("1.2.5-beta.2", "1.2.5", "beta", notes,
+                        suppress.value, { suppress.value = it }, {}, {})
+                    UpdateNotesEntry(notes)
+                } }
+            }
+        }
+        ui.onNodeWithText("在概觀切換漢化。").assertIsDisplayed()
+        ui.onNodeWithText("第四項。", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("不再顯示").performClick().assertIsOn()
+        ui.onRoot().capturePage("navigation-highlights")
+        ui.onNodeWithText("更新說明").performClick()
+        val full = ui.onNodeWithText("第四項。", substring = true).assertIsDisplayed()
+        val body = full.fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals(listOf("漢化包與操作", "概觀", "套用進度"), body.spanStyles.filter {
+            it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold
+        }.map { body.text.substring(it.start, it.end) })
+        full.capturePage("navigation-notes")
+        ui.onNodeWithText("完成").performClick()
+        ui.onNodeWithText("第四項。", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun appearanceDropdownsKeepSettingsValues() {
         val mode = mutableStateOf("system")
         val bar = mutableStateOf("floating")
         ui.setContent {
             SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
-                SystemCard { AppearanceOptions(mode.value, { mode.value = it }, bar.value, { bar.value = it }) }
+                Scaffold { _ ->
+                    SystemDisplaySettingsPanel(mode.value, SystemUiStyle.HyperOS4, {}, bar.value,
+                        { bar.value = it }, true, {}, false, {}, { mode.value = it })
+                }
             }
         }
-        ui.onNodeWithText("跟隨系統").assertIsSelected()
-        ui.onNodeWithText("深色").performClick().assertIsSelected()
-        ui.onNodeWithText("跟隨系統").assertIsNotSelected()
-        ui.onNodeWithText("標準底欄").performClick().assertIsSelected()
-        ui.onNodeWithText("懸浮底欄").assertIsNotSelected()
+        ui.onNodeWithText("深淺模式").performClick()
+        ui.onRoot().capturePage("navigation-theme")
+        ui.onNodeWithText("深色").performClick()
+        ui.onNodeWithText("底欄樣式").performClick()
+        ui.onNodeWithText("標準底欄").performClick()
         ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value) }
     }
 
@@ -163,6 +253,7 @@ class ActionMotionTest {
             "Uneven toolbar: $back / $delete"
         }
         ui.onNodeWithContentDescription("選取 測試漢化").assertIsOff().performClick().assertIsOn()
+        ui.onRoot().capturePage("navigation-batch")
     }
 
     @Test fun openPackMenuReplacesLoadingRowWithoutReopening() {

@@ -2,11 +2,10 @@ package com.lcpatch
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +19,7 @@ import dev.chrisbanes.haze.HazeState
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -31,6 +31,9 @@ internal val LocalPageChrome = staticCompositionLocalOf<PageChrome?> { null }
 
 internal val PageActionSize = 48.dp
 private val PageGlyphSize = 24.dp
+// Null lets GlassTopAppBar drive its own transition. The pager and Haze bars
+// supply their list state because they do not install a Miuix glass header.
+internal val LocalActionScrolled = compositionLocalOf<Boolean?> { null }
 
 @Composable
 internal fun PageAction(icon: ImageVector, label: String, onClick: () -> Unit,
@@ -40,15 +43,22 @@ internal fun PageAction(icon: ImageVector, label: String, onClick: () -> Unit,
         contentDescription = label
         role = Role.Button
         if (!enabled) disabled()
-    }.border(1.dp, ink.copy(alpha = if (enabled) .22f else .12f), CircleShape)
+    }
     if (enabled) {
-        GlassIconButton(onClick = onClick, modifier = frame, size = PageActionSize, stroke = null,
-            backdrop = LocalPageChrome.current?.glass) {
+        val scrolled = LocalActionScrolled.current
+        val surface = if (scrolled == null) 1f else animateFloatAsState(
+            targetValue = if (scrolled) 1f else 0f,
+            animationSpec = GlassMotion.topBarButtonFloat(), label = "pageButtonFloat"
+        ).value
+        GlassIconButton(onClick = onClick, modifier = frame, size = PageActionSize,
+            backdrop = LocalPageChrome.current?.glass, surfaceAlpha = surface) {
             val glyph = Modifier.size(PageGlyphSize)
             Icon(icon, null, if (anchor == null) glyph else glyph.glassPopupAnchorContent(anchor), tint = ink)
         }
     } else {
-        Box(frame, Alignment.Center) { Icon(icon, null, Modifier.size(PageGlyphSize), tint = ink.copy(alpha = .38f)) }
+        IconButton(onClick = onClick, modifier = frame, enabled = false) {
+            Icon(icon, null, Modifier.size(PageGlyphSize), tint = ink.copy(alpha = .38f))
+        }
     }
 }
 

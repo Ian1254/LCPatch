@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -991,7 +990,7 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().nestedScroll(visibleScrollBehavior.nestedScrollConnection)
             }
             val hyper = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState) else Modifier)) {
                 key(visiblePage) {
                     val listContent: @Composable () -> Unit = { LazyColumn(
                         state = visibleListState,
@@ -1141,7 +1140,10 @@ class MainActivity : ComponentActivity() {
                             LOGS -> logPage(events, expandedDays) { day ->
                                 expandedDays = ArrayList(expandedDays).apply { if (!remove(day)) add(day) }
                             }
-                            ABOUT -> aboutContent(game.version, rootMode)
+                            ABOUT -> aboutContent(aboutListState, game.version, rootMode) {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ian1254/LCPatch"))) }
+                                    .onFailure { taskState.error("無法開啟 GitHub，請確認已安裝瀏覽器") }
+                            }
                             UPDATE -> updatePage(
                                 updateChannel = updateChannel,
                                 onUpdateChannel = { value ->
@@ -1273,7 +1275,8 @@ class MainActivity : ComponentActivity() {
             val chrome = remember(activeBarBackdrop, activeHazeState) { PageChrome(activeBarBackdrop, activeHazeState) }
             val topLevelScreen = animatedShell == TOP_LEVEL_CONTAINER
             val visiblePage = if (topLevelScreen) page else animatedShell
-            val visibleTitle = pageTitle(visiblePage)
+            val showAboutTitle by remember(aboutListState) { derivedStateOf { aboutListState.aboutProgress() >= .55f } }
+            val visibleTitle = if (visiblePage == ABOUT && !showAboutTitle) "" else pageTitle(visiblePage)
             val visibleScrollBehavior = when (visiblePage) {
                 OVERVIEW -> overviewScrollBehavior
                 SETTINGS -> settingsScrollBehavior
@@ -1301,7 +1304,7 @@ class MainActivity : ComponentActivity() {
                                 (titleList.firstVisibleItemScrollOffset / with(LocalDensity.current) { 64.dp.toPx() }).coerceIn(0f, 1f)
                             TopLevelProgressiveBar(backdrop = activeBarBackdrop, hazeState = activeHazeState,
                                 pageTitles = topPages.map { if (it == OVERVIEW) "LCPatch" else pageTitle(it) }, pagePosition = pagePosition,
-                                collapseFraction = collapse,
+                                collapseFraction = collapse, scrolled = titleList.canScrollBackward,
                                 actions={ if(page==LOGS) LogMenuButton(logAnchor, diagnosticBusy, logMenu) { logMenu = true } })
                         } else {
                                 SystemInnerTopBar(if(visiblePage==DOWNLOADED && packDeleteMode) "${packDeleteSelection.size} 項" else visibleTitle,
@@ -1426,7 +1429,8 @@ class MainActivity : ComponentActivity() {
             if (rootMode) runtimeInspection.version ?: activeVersion else activeVersion, loadReady, checkingRuntime)
         item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
-        item { SystemQuickActions(onDownload, onDownloaded) }
+        // Without the game, the primary action already opens the download page.
+        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded) }
         item { SystemSectionLabel("運作狀態") }
         item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction) }
 
@@ -1479,12 +1483,11 @@ class MainActivity : ComponentActivity() {
                 }
                 ArrowPreference(modifier = PreferenceItemModifier, title = "應用程式更新", summary = "更新渠道與檢查更新", onClick = onUpdate)
                 var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
-                val supported = LimbusPresence.supported
-                val installed = remember(resumeRevision) { supported && LimbusPresence.installed(this@MainActivity) }
+                val availability = remember(resumeRevision) { DiscordEndpoint.availability(this@MainActivity) }
                 val status by LimbusPresence.status.collectAsState()
                 SwitchPreference("Discord 豐富狀態",
-                    summary = presenceSummary(supported, installed, sharing, status),
-                    enabled = installed || sharing, checked = sharing, onCheckedChange = { enabled ->
+                    summary = presenceSummary(availability, sharing, status),
+                    enabled = availability == DiscordAvailability.AVAILABLE || sharing, checked = sharing, onCheckedChange = { enabled ->
                         appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
                         sharing = enabled
                         if (!enabled) LimbusPresence.stop(this@MainActivity)
@@ -1531,9 +1534,7 @@ class MainActivity : ComponentActivity() {
                     updateReady -> {Spacer(Modifier.height(16.dp));Button(installUpdate,Modifier.fillMaxWidth()) {Text("安裝更新")}}
                     newer -> {
                         Spacer(Modifier.height(12.dp))
-                        if(release?.notes?.isNotBlank()==true) SystemSecondaryEntry("更新說明") {
-                            Text(release.notes,Modifier.padding(horizontal=24.dp),fontSize=14.sp,lineHeight=22.sp)
-                        }
+                        if (release != null) UpdateNotesEntry(release.notes)
                         Spacer(Modifier.height(12.dp))
                         ProgressActionButton(text=if(updateProgress==null) "下載更新" else progressDownloadLabel(updateProgress.total.takeIf {it>0}?.let {updateProgress.bytes.toFloat()/it}),
                             progress=updateProgress?.total?.takeIf {it>0}?.let {updateProgress.bytes.toFloat()/it},busy=updateProgress!=null,onClick=downloadUpdate)
@@ -1599,8 +1600,6 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable private fun SectionLabel(text: String) = SystemSectionLabel(text)
-
-    @Composable private fun LogCard(event: LogEvent) = SystemLogEntry(event)
 
     private fun gameInfo(): GameInfo = try {
         val value = packageManager.getPackageInfo(LogProvider.GAME, 0)

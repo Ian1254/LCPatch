@@ -2,7 +2,8 @@
 -keep class com.lcpatch.ModernModule { *; }
 # LZ4Factory selects both compressor classes and the decoder by name.
 -keep class net.jpountz.lz4.LZ4*JavaSafe* { *; }
--keep class com.discord.socialsdk.** { *; }
+# The Android Discord app identifies these AIDL interfaces by their full names.
+-keep class com.discord.socialsdk.rpc.** { *; }
 
 # Android creates these components from the manifest.
 -keep class com.lcpatch.ModernApp { *; }
