@@ -59,6 +59,36 @@ class ActionMotionTest {
         ui.waitForIdle()
     }
 
+    @Test fun moduleSlotMovesExistingTabsWithoutChangingTheSelectedPage() {
+        val reveal = mutableStateOf(0f)
+        val floating = mutableStateOf(true)
+        var tapped = -1
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                SystemBottomNavigation(3, listOf("概觀", "模組", "日誌", "設定"),
+                    listOf(AppSymbols.Home, AppSymbols.Mods, AppSymbols.Logs, AppSymbols.Settings),
+                    floating = floating.value, moduleReveal = reveal.value) { tapped = it }
+            }
+        }
+        fun logsAt(fraction: Float): Float {
+            ui.runOnIdle { reveal.value = fraction }
+            ui.onNodeWithText("設定").assertIsSelected()
+            val bounds = ui.onNodeWithText("日誌").getUnclippedBoundsInRoot()
+            return (bounds.left.value + bounds.right.value) / 2f
+        }
+        for (style in listOf(true, false)) {
+            ui.runOnIdle { floating.value = style }
+            val start = logsAt(0f)
+            val mid = logsAt(.5f)
+            val end = logsAt(1f)
+            check(start < mid && mid < end)
+            assertEquals(mid, logsAt(.5f), .5f)
+            ui.onNodeWithText("日誌").performClick()
+            ui.runOnIdle { assertEquals(2, tapped); tapped = -1 }
+            assertEquals(start, logsAt(0f), .5f)
+        }
+    }
+
     @Test fun pressingATabAndCancellingRestoresItsAppearanceWithoutNavigating() {
         val selection = mutableStateOf(0)
         lateinit var keyboard: () -> Unit
@@ -112,6 +142,61 @@ class ActionMotionTest {
         check(first.top >= bounds.bottom && second.getUnclippedBoundsInRoot().top >= first.bottom)
         second.performClick()
         ui.runOnIdle { assertEquals(packs[1], applied) }
+    }
+
+    @Test fun singlePackStaysAnchoredDuringDrag() {
+        val pack = DownloadedTranslation("零協會漢化", "llc", version = "2026122501")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                Scaffold { _ ->
+                    Box(Modifier.size(220.dp, 64.dp)) {
+                        SystemPackMenu(true, listOf(pack), false, pack.path, pack.name, pack.version, {}, {}, {})
+                    }
+                }
+            }
+        }
+        val row = ui.onNode(hasText(pack.name) and isSelected()).assertIsDisplayed()
+        val initial = row.getUnclippedBoundsInRoot()
+        row.performTouchInput { down(center); moveTo(center.copy(y = center.y + height * .8f), 120) }
+        try {
+            ui.mainClock.advanceTimeBy(64)
+            assertEquals(initial, row.assertIsDisplayed().getUnclippedBoundsInRoot())
+        } finally { row.performTouchInput { cancel() } }
+    }
+
+    @Test fun overviewDistinguishesReadErrorFromEmptyLibraryAndMissingSelection() {
+        val status = mutableStateOf(LibraryStatus.Failed)
+        val state = OverviewUiState("尚未選擇", "", "日本語", false, false, true, "1.0", false,
+            "尚未連接", "未檢查", "服務狀態：未安裝 Stellar", false, false, 0, "")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                Column {
+                    SystemQuickActions(null, {}, 0, status.value)
+                    SystemEnvironmentPanel(state, {}, {}, {}, "授權／檢查 Stellar")
+                }
+            }
+        }
+        ui.onNodeWithText("無法讀取").assertIsDisplayed()
+        ui.onNodeWithText("0 個").assertDoesNotExist()
+        ui.onNodeWithText("未安裝").assertIsDisplayed()
+        ui.onNodeWithText("未授權").assertDoesNotExist()
+        ui.onRoot().capturePage("navigation-read-error")
+        ui.runOnIdle { status.value = LibraryStatus.Ready }
+        ui.onNodeWithText("0 個").assertIsDisplayed()
+        ui.onNodeWithText("漢化詳情").performClick()
+        ui.onNodeWithText("尚未選擇漢化包").assertIsDisplayed()
+    }
+
+    @Test fun networkFailureKeepsOriginalMessageInDetails() {
+        val raw = "Unable to resolve host \"api.github.com\": No address associated with hostname"
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
+                SystemLogEntry(LogEvent("2026-11-13T12:00:00Z", "ERROR", "failed", raw, ""))
+            }
+        }
+        ui.onNodeWithText(raw).assertDoesNotExist()
+        ui.onNodeWithText("無法解析主機名稱", substring = true).assertIsDisplayed().performClick()
+        ui.onNodeWithText(raw).assertIsDisplayed()
     }
 
     @Test fun logDaysStartCollapsedAndToggleIndependently() {
@@ -219,11 +304,12 @@ class ActionMotionTest {
     @Test fun appearanceDropdownsKeepSettingsValues() {
         val mode = mutableStateOf("system")
         val bar = mutableStateOf("floating")
+        val blur = mutableStateOf(true)
         ui.setContent {
             SystemUiTheme(SystemUiStyle.HyperOS4, "light") {
                 Scaffold { _ ->
                     SystemDisplaySettingsPanel(mode.value, SystemUiStyle.HyperOS4, {}, bar.value,
-                        { bar.value = it }, true, {}, false, {}, { mode.value = it })
+                        { bar.value = it }, blur.value, {}, false, {}, { mode.value = it })
                 }
             }
         }
@@ -232,7 +318,9 @@ class ActionMotionTest {
         ui.onNodeWithText("深色").performClick()
         ui.onNodeWithText("底欄樣式").performClick()
         ui.onNodeWithText("標準底欄").performClick()
-        ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value) }
+        ui.runOnIdle { assertEquals("dark", mode.value); assertEquals("standard", bar.value); blur.value = false }
+        ui.onNodeWithText("背景模糊已關閉").assertIsDisplayed()
+        ui.onNodeWithText("使用標準玻璃效果").assertDoesNotExist()
     }
 
     @Test fun toolbarActionsHaveEqualBoundsAndBatchSelectionUsesWholeCard() {

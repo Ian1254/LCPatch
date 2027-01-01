@@ -3,7 +3,10 @@ package com.lcpatch
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.clickable
+import top.yukonga.miuix.kmp.material.GlassColorBlendMode
+import top.yukonga.miuix.kmp.material.GlassColorLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -127,6 +130,22 @@ internal fun BoxScope.PageDropdown(open: Boolean, dismiss: () -> Unit, belowStar
             if (!revealed) {
                 BackHandler(enabled = expanded, onBack = onDismiss)
                 Spacer(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onDismiss))
+            } else if (belowStart) {
+                val palette = systemSurfacePalette()
+                val material = GlassPopupDefaults.material().copy(
+                    third = GlassColorLayer(palette.menu.copy(alpha = .86f), GlassColorBlendMode.SrcOver)
+                )
+                val colors = MiuixTheme.colorScheme.copy(primary = palette.actionInk, onSurfaceContainerVariant = SecondaryInk)
+                MiuixTheme(colors = colors) {
+                    // Keep overflow scrolling on small screens without stretching a short menu past its edges.
+                    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                        GlassDropdownPopup(entry = items, show = expanded, onDismissRequest = onDismiss,
+                            anchorBounds = bounds, anchor = anchor, backdrop = scene,
+                            visuals = GlassPopupDefaults.visuals(material = material, containerColor = palette.menu),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 12.dp),
+                            onDismissFinished = { mounted.value = false })
+                    }
+                }
             } else GlassDropdownPopup(entry = items, show = expanded, onDismissRequest = onDismiss,
                 anchorBounds = bounds, anchor = anchor, backdrop = scene, onDismissFinished = { mounted.value = false })
         }

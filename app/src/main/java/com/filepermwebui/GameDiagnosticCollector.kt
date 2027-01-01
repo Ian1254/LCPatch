@@ -165,7 +165,7 @@ internal class GameDiagnosticCollector(private val run: (DiagnosticRequest) -> R
 
     fun collect(rootMode: Boolean): List<DiagnosticSection> {
         val now = Instant.now().toString()
-        if (!rootMode) return sources.map { DiagnosticSection(it, DiagnosticStatus.SKIPPED, now, "無 root 模式未要求 Root 權限；未取得其他 App 的系統記錄。") }
+        if (!rootMode) return sources.map { DiagnosticSection(it, DiagnosticStatus.SKIPPED, now, "無 Root 模式未要求 Root 權限；未取得其他 App 的系統記錄。") }
         val root = run(DiagnosticRequest("id -u", 2048))
         if (!root.success || root.output.trim() != "0") {
             val status = when {

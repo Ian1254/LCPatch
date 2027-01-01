@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -169,7 +170,17 @@ class MainActivity : ComponentActivity() {
         var rootMode by remember { mutableStateOf(translations.rootMode()) }
         var appliedMods by remember { mutableStateOf(appPrefs.getBoolean("mods_active", false)) }
         var modsEnabled by remember { mutableStateOf(appPrefs.getBoolean("mods_enabled", appliedMods)) }
-        val modsVisible = rootMode && modsEnabled
+        // Delay the pager rebuild until the native switch settles. Reversing a toggle
+        // cancels the old animation without ever mounting an intermediate pager.
+        val showModTab = rootMode && modsEnabled
+        val modReveal = remember { Animatable(if (showModTab) 1f else 0f) }
+        var settledModTab by remember { mutableStateOf(showModTab) }
+        LaunchedEffect(showModTab) {
+            val target = if (showModTab) 1f else 0f
+            if (modReveal.value != target) modReveal.animateTo(target, tween(360, easing = PageTransitionEasing))
+            settledModTab = showModTab
+        }
+        val modsVisible = rootMode && settledModTab
         val topPages = if (modsVisible) ROOT_TOP_LEVEL_PAGES else TOP_LEVEL_PAGES
         val pagerState = key(modsVisible) {
             rememberPagerState(initialPage = topPages.indexOf(page).coerceAtLeast(0), pageCount = { topPages.size })
@@ -207,7 +218,26 @@ class MainActivity : ComponentActivity() {
         var nativeDownloadEntryKey by taskState.nativeDownloadEntryKey
         val downloadEntryKey = installingEntryKey ?: nativeDownloadEntryKey
         var changingTargetLanguage by taskState.changingTargetLanguage
-        var downloadedPacks by remember { mutableStateOf<List<DownloadedTranslation>>(emptyList()) }
+        var downloadedPacks by remember(rootMode) { mutableStateOf<List<DownloadedTranslation>>(emptyList()) }
+        var libraryStatus by remember(rootMode) { mutableStateOf(LibraryStatus.Loading) }
+        val libraryLock = remember(rootMode) { kotlinx.coroutines.sync.Mutex() }
+        suspend fun refreshLibrary(): Boolean {
+            libraryLock.lock()
+            try {
+                if (libraryStatus == LibraryStatus.Failed) libraryStatus = LibraryStatus.Loading
+                downloadedPacks = translations.downloaded()
+                libraryStatus = LibraryStatus.Ready
+                return true
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                libraryStatus = LibraryStatus.Failed
+                android.util.Log.w("LCPatch", "Unable to read downloaded packs", error)
+                return false
+            } finally {
+                libraryLock.unlock()
+            }
+        }
         var packMenuOpen by rememberSaveable { mutableStateOf(false) }
         var packMenuLoading by remember(packMenuOpen, rootMode) { mutableStateOf(packMenuOpen) }
         var packDeleteMode by rememberSaveable { mutableStateOf(false) }
@@ -523,7 +553,7 @@ class MainActivity : ComponentActivity() {
                 localApplying = true
                 taskState.launchTask {
                 runCatching { translations.importCustom(uri, contentName(uri)) }
-                    .onSuccess { downloadedPacks = translations.downloaded(); taskState.success("已匯入 ${it.name}") }
+                    .onSuccess { refreshLibrary(); taskState.success("已匯入 ${it.name}") }
                     .onFailure { taskState.error("漢化匯入失敗：${it.message}") }
                 localApplying = false
                 }
@@ -545,7 +575,7 @@ class MainActivity : ComponentActivity() {
                     .onSuccess {
                         if (requestedMode == translations.rootMode() && requestedLanguage == translations.targetLanguage().id) {
                             catalog = it
-                            if(!requestedMode) downloadedPacks=translations.downloaded()
+                            if(!requestedMode) refreshLibrary()
                         }
                     }
                     .onFailure {
@@ -738,27 +768,17 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(packMenuOpen, rootMode) {
             if (packMenuOpen) {
-                try {
-                    downloadedPacks = translations.downloaded()
-                    packMenuLoading = false
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (error: Exception) {
+                if (refreshLibrary()) packMenuLoading = false
+                else {
                     packMenuOpen = false
-                    taskState.error("無法讀取已下載漢化：${error.message}")
+                    taskState.error("無法讀取已下載漢化") { packMenuOpen = true }
                 }
             }
         }
         LaunchedEffect(page, resumeRevision, applying, installingEntryKey, rootMode) {
             if (!applying && installingEntryKey == null) {
                 if (!rootMode || page == OVERVIEW || page == DOWNLOAD || page == DOWNLOADED || page == CONVERSION) {
-                    try {
-                        downloadedPacks = translations.downloaded()
-                    } catch (error: kotlinx.coroutines.CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        taskState.error("無法讀取已下載漢化：${error.message}")
-                    }
+                    refreshLibrary()
                 }
             }
         }
@@ -785,7 +805,7 @@ class MainActivity : ComponentActivity() {
                     activeName=translations.activeName()
                     activeScript=translations.activeScript()
                     translationEnabled=translations.translationEnabled()
-                    downloadedPacks=translations.downloaded()
+                    refreshLibrary()
                     inspected=withContext(Dispatchers.IO) {translations.inspectRuntime()}
                     taskState.success("轉換完成，重啟遊戲後生效")
                 } catch(error: kotlinx.coroutines.CancellationException) {
@@ -809,8 +829,7 @@ class MainActivity : ComponentActivity() {
             localApplyProgress = ApplyProgress("正在讀取漢化清單", 0, 0)
             taskState.launchTask {
                 runCatching {
-                    val packs = translations.downloaded()
-                    withContext(Dispatchers.Main.immediate) { downloadedPacks = packs }
+                    check(refreshLibrary()) { "無法讀取已下載漢化" }
                     val hasInstalled=rootMode && activeName!="尚未選擇"
                     if(hasInstalled) translations.reapplyInstalled {value ->
                         withContext(Dispatchers.Main.immediate) {localApplyProgress = value}
@@ -955,10 +974,10 @@ class MainActivity : ComponentActivity() {
                                 try {translations.deleteDownloaded(entry)} catch(error: kotlinx.coroutines.CancellationException) {throw error}
                                 catch(error: Exception) {failures+=entry.path;LogRepository.append(this@MainActivity,"ERROR","translation.delete_failed",error.message ?: entry.name)}
                             }
-                            downloadedPacks=translations.downloaded()
+                            val refreshed = refreshLibrary()
                             packDeleteSelection=ArrayList(failures)
                             packDeleteMode=failures.isNotEmpty()
-                            if(selectedStellarPath!=null && downloadedPacks.none {it.path==selectedStellarPath}) {
+                            if(refreshed && selectedStellarPath!=null && downloadedPacks.none {it.path==selectedStellarPath}) {
                                 selectedStellarPath=null;appPrefs.edit().remove(selectionKey).apply()
                             }
                             if(failures.isEmpty()) taskState.success("已刪除 ${targets.size} 個漢化包")
@@ -990,7 +1009,8 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().nestedScroll(visibleScrollBehavior.nestedScrollConnection)
             }
             val hyper = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState) else Modifier)) {
+            val light = if (visiblePage == ABOUT) aboutLight(aboutListState) else null
+            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState, light) else Modifier)) {
                 key(visiblePage) {
                     val listContent: @Composable () -> Unit = { LazyColumn(
                         state = visibleListState,
@@ -1009,7 +1029,7 @@ class MainActivity : ComponentActivity() {
                             Card {
                                 OverlayDropdownPreference(
                                     title = "運作模式",
-                                    items = listOf("無 root", "Root ＋ LSPosed"),
+                                    items = listOf("無 Root", "Root ＋ LSPosed"),
                                     enabled = !applying && downloadEntryKey == null,
                                     selectedIndex = if (rootMode) 1 else 0,
                                     onSelectedIndexChange = { index ->
@@ -1063,6 +1083,7 @@ class MainActivity : ComponentActivity() {
                                 checkingRuntime = checkingRuntime,
                                 onDownload = { navigateTo(DOWNLOAD) },
                                 onDownloaded = { navigateTo(DOWNLOADED) },
+                                downloadedCount = downloadedPacks.size, libraryStatus = libraryStatus,
                                 onLaunch = launchSelectedGame,
                                 loadReady = stellarStatus == "已授權",
                                 workProgress = applyProgress,
@@ -1075,7 +1096,7 @@ class MainActivity : ComponentActivity() {
                                     safePackName(it.name) == activeName &&
                                         isNewerPackVersion(it.version, runtimeInspection.version ?: activeVersion)
                                 },
-                                downloadedUpdate = if (rootMode) pendingDownloadedUpdate(downloadedPacks,
+                                downloadedUpdate = if (rootMode && libraryStatus == LibraryStatus.Ready) pendingDownloadedUpdate(downloadedPacks,
                                     activePackPath, activeName, runtimeInspection.version ?: activeVersion) else null,
                                 onApplyUpdate = ::applySavedPack,
                                 packMenu = {
@@ -1140,7 +1161,7 @@ class MainActivity : ComponentActivity() {
                             LOGS -> logPage(events, expandedDays) { day ->
                                 expandedDays = ArrayList(expandedDays).apply { if (!remove(day)) add(day) }
                             }
-                            ABOUT -> aboutContent(aboutListState, game.version, rootMode) {
+                            ABOUT -> aboutContent(aboutListState, game.version, rootMode, light) {
                                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ian1254/LCPatch"))) }
                                     .onFailure { taskState.error("無法開啟 GitHub，請確認已安裝瀏覽器") }
                             }
@@ -1199,6 +1220,7 @@ class MainActivity : ComponentActivity() {
                                 install = installTranslation
                             )
                             DOWNLOADED -> downloadedPage(
+                                status = libraryStatus, retry = { scope.launch { refreshLibrary() } },
                                 entries = downloadedPacks,
                                 applying = applying || downloadEntryKey != null,
                                 processingPath = if (backgroundApply.busy) backgroundApply.packPath
@@ -1311,7 +1333,7 @@ class MainActivity : ComponentActivity() {
                                     {if(visiblePage==DOWNLOADED && packDeleteMode) {packDeleteMode=false;packDeleteSelection=arrayListOf()} else navigateBack()},
                                     visiblePage!=ONBOARDING||onboardingDone,visibleScrollBehavior, scrolled = pageListState.canScrollBackward) {
                                     if(visiblePage==DOWNLOADED) SystemPackDeleteActions(packDeleteMode,applying || installingEntryKey!=null,
-                                        downloadedPacks.isNotEmpty(),packDeleteSelection.isNotEmpty(),packDeleteSelection.size==downloadedPacks.size,
+                                        libraryStatus == LibraryStatus.Ready && downloadedPacks.isNotEmpty(),libraryStatus == LibraryStatus.Ready && packDeleteSelection.isNotEmpty(),packDeleteSelection.size==downloadedPacks.size,
                                         {packDeleteMode=true},
                                         {packDeleteSelection=ArrayList(if(packDeleteSelection.size==downloadedPacks.size) emptyList() else downloadedPacks.map {it.path})},
                                         {confirmPackDelete=true})
@@ -1321,11 +1343,13 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         if (topLevelScreen) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                val moving = modReveal.isRunning || settledModTab != showModTab
+                                val tabs = if (moving) ROOT_TOP_LEVEL_PAGES else topPages
                                 key(modsVisible) {
                                     SystemBottomNavigation(
-                                        index = pagerState.currentPage,
-                                        labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
-                                        icons = topPages.map { when (it) {
+                                        index = tabs.indexOf(topPages.getOrNull(pagerState.currentPage)).coerceAtLeast(0),
+                                        labels = tabs.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
+                                        icons = tabs.map { when (it) {
                                             OVERVIEW -> AppSymbols.Home
                                             GAME_MODS -> AppSymbols.Mods
                                             LOGS -> AppSymbols.Logs
@@ -1334,8 +1358,12 @@ class MainActivity : ComponentActivity() {
                                         floating = navigationStyle == "floating",
                                         backdrop = activeBarBackdrop,
                                         hazeState = activeHazeState,
-                                        targetIndex = topNavigationTarget,
-                                        onSelected = { index -> topPages.getOrNull(index)?.let(::navigateTo) }
+                                        targetIndex = tabs.indexOf(topPages.getOrNull(topNavigationTarget)).coerceAtLeast(0),
+                                        moduleReveal = if (moving) modReveal.value else null,
+                                        onSelected = { index ->
+                                            tabs.getOrNull(index)?.takeIf { it in topPages && (it != GAME_MODS || modsEnabled) }
+                                                ?.let(::navigateTo)
+                                        }
                                     )
                                 }
                             }
@@ -1359,7 +1387,7 @@ class MainActivity : ComponentActivity() {
                                 val fling = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PagerNavigationSpringSpec)
                                 HorizontalPager(
                                     state = pagerState,
-                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages),
+                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages && settledModTab == showModTab),
                                     flingBehavior = fling,
                                     pageNestedScrollConnection = PagerGestureNestedScrollConnection,
                                     beyondViewportPageCount = 1,
@@ -1419,7 +1447,7 @@ class MainActivity : ComponentActivity() {
         translationEnabled: Boolean, onTranslationEnabled: (Boolean) -> Unit,
         targetLanguage: OverrideLanguage, runtimeInspection: RuntimeInspection, activeVersion: String?, checkingRuntime: Boolean,
         onDownload: () -> Unit, onDownloaded: () -> Unit, onLaunch: () -> Unit, loadReady: Boolean, workProgress: ApplyProgress?,
-        onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
+        onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?, downloadedCount: Int, libraryStatus: LibraryStatus,
         hasPackUpdate: Boolean, downloadedUpdate: DownloadedTranslation?, onApplyUpdate: (DownloadedTranslation) -> Unit,
         packMenu: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
     ) {
@@ -1430,9 +1458,9 @@ class MainActivity : ComponentActivity() {
         item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
         // Without the game, the primary action already opens the download page.
-        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded) }
+        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded, downloadedCount, libraryStatus) }
         item { SystemSectionLabel("運作狀態") }
-        item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction) }
+        item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction, selectedPack) }
 
     }
 
@@ -1485,7 +1513,7 @@ class MainActivity : ComponentActivity() {
                 var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
                 val availability = remember(resumeRevision) { DiscordEndpoint.availability(this@MainActivity) }
                 val status by LimbusPresence.status.collectAsState()
-                SwitchPreference("Discord 豐富狀態",
+                SwitchPreference("Discord 豐富狀態", modifier = PreferenceItemModifier.animateContentSize(tween(220)),
                     summary = presenceSummary(availability, sharing, status),
                     enabled = availability == DiscordAvailability.AVAILABLE || sharing, checked = sharing, onCheckedChange = { enabled ->
                         appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()
@@ -1553,7 +1581,13 @@ class MainActivity : ComponentActivity() {
         onRequestRoot: () -> Unit,
         onDone: () -> Unit
     ) {
-        if (!rootMode) item { InfoCard("無 root 使用方式", "授權 Stellar 並下載漢化包後，點「啟動遊戲」，在遊戲標題畫面開始並確認下載。Android 11 以上選日本語時，請保持解鎖，解壓時會暫回 LCPatch，套用後自動返回原遊戲。其他情況請在解壓時切回 LCPatch，套用完成再切回遊戲。") }
+        if (!rootMode) item {
+            InfoCard("無 Root 使用方式",
+                "1. 授權 Stellar 並下載漢化包後，點「啟動遊戲」。\n" +
+                "2. 在遊戲標題畫面開始並確認下載。\n" +
+                "3. Android 11 以上選日本語時，請保持解鎖，解壓時會暫回 LCPatch，套用後自動返回原遊戲。\n" +
+                "其他情況請在解壓時切回 LCPatch，套用完成再切回遊戲。")
+        }
         if (rootMode) item { InfoCard("歡迎使用 LCPatch", "完成模組作用域與 Root 權限設定後，即可在 App 內下載並套用漢化。") }
         if (rootMode) item {
             Card(insideMargin = PaddingValues(CardInset)) {
@@ -1679,11 +1713,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun LazyListScope.downloadedPage(
+        status: LibraryStatus, retry: () -> Unit,
         entries: List<DownloadedTranslation>, applying: Boolean, activeName: String, activePath: String?,
         processingPath: String?, applyProgress: ApplyProgress?,
         installedVersion: String?, onApply: (DownloadedTranslation) -> Unit,
         deleteMode: Boolean, selectedForDeletion: Set<String>, onToggleDelete: (String) -> Unit
     ) {
+        if (status != LibraryStatus.Ready) {
+            item {
+                if (status == LibraryStatus.Failed) {
+                    InfoCard("無法讀取已下載漢化", "請確認存取權限後再試一次。")
+                    Button(modifier = Modifier.fillMaxWidth(), onClick = retry) { Text("重試") }
+                } else Text("正在讀取已下載漢化")
+            }
+            return
+        }
         if (entries.isEmpty()) item { InfoCard("尚無已下載漢化", "請先從「下載漢化」取得漢化包。") }
         items(entries, key = { it.path }) { entry ->
             SystemDownloadedPackCard(

@@ -69,6 +69,7 @@ class LimbusPresenceTest {
         val accepted = PresenceStatus.ACCEPTED
         assertTrue(presenceSummary(DiscordAvailability.UNSUPPORTED, true, accepted).contains("更新 Discord"))
         assertTrue(presenceSummary(DiscordAvailability.MISSING, true, accepted).contains("未安裝"))
+        assertTrue(presenceSummary(DiscordAvailability.MISSING, true, accepted).contains("啟用後登入"))
         assertTrue(presenceSummary(DiscordAvailability.AVAILABLE, false, accepted).contains("Limbus Company 與遊玩時間"))
     }
 

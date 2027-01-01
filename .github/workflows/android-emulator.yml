@@ -83,7 +83,7 @@ jobs:
             local dest="${2:-$1}.png"
             timeout 20 adb wait-for-device && timeout 15 adb exec-out run-as com.lcpatch cat "cache/$1.png" > "$dest" && file "$dest" | grep -q 'PNG image'
           }
-          pages=(menu download logs display settings about styles library translation options update channel device standard highlights notes theme batch)
+          pages=(menu download logs display settings about styles library read-error translation options update channel device standard highlights notes theme batch)
           screenshot navigation || screenshot navigation
           for page in "${pages[@]}"; do
             screenshot "navigation-$page" || screenshot "navigation-$page" || echo "Missing: $page"
