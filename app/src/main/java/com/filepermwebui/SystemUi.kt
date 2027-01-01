@@ -900,7 +900,8 @@ internal data class OverviewUiState(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(name, Modifier.weight(1f, fill = false), fontSize = 20.sp, lineHeight = 28.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            fontWeight = FontWeight.SemiBold, maxLines = if (LocalDensity.current.fontScale >= 1.4f) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis)
                         if (onChoosePack != null) DropdownArrowEndAction(MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
                     packMenu()
