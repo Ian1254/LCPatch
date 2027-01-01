@@ -31,7 +31,7 @@ internal fun presenceSummary(
     sharing: Boolean,
     status: PresenceStatus
 ): String = when {
-    availability == DiscordAvailability.MISSING -> "Discord 未安裝或已停用，請安裝並登入"
+    availability == DiscordAvailability.MISSING -> "Discord 未安裝或已停用，請安裝或啟用後登入"
     availability == DiscordAvailability.UNSUPPORTED -> "請更新 Discord，現有版本不支援狀態分享"
     !sharing -> "開啟後，從概觀啟動遊戲時會分享 Limbus Company 與遊玩時間"
     else -> when (status) {

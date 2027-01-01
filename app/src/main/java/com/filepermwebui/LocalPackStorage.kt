@@ -34,7 +34,8 @@ internal class LocalPackStorage(private val root: File) {
     }
 
     fun list(): List<File> = locked {
-        root.list().orEmpty().forEach { entry ->
+        if (Files.notExists(root.toPath(), NOFOLLOW_LINKS)) return@locked emptyList()
+        (root.list() ?: throw IOException("無法讀取漢化包目錄")).forEach { entry ->
             if (entry.startsWith('.') && entry.endsWith(".old")) {
                 val name = entry.removeSuffix(".old").removePrefix(".")
                 if (validName(name)) {
@@ -46,7 +47,7 @@ internal class LocalPackStorage(private val root: File) {
                 }
             }
         }
-        root.listFiles().orEmpty().filter { validName(it.name) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
+        (root.listFiles() ?: throw IOException("無法讀取漢化包目錄")).filter { validName(it.name) && Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }
             .sortedBy { it.name.lowercase() }
     }
 

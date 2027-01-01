@@ -285,13 +285,16 @@ internal val ActionFill = Color(0xFF1B65CE)
 }
 
 @Composable internal fun SystemArrowPreference(title: String, summary: String? = null, modifier: Modifier = Modifier,
-    enabled: Boolean = true, value: String? = null, last: Boolean = false, authorization: Boolean? = null, onClick: () -> Unit) {
-    MiuixArrowPreference(title = title, summary = summary, modifier = modifier.preferenceDivider(last),
+    enabled: Boolean = true, value: String? = null, last: Boolean = false, authorization: AccessStatus? = null, onClick: () -> Unit) {
+    val detail = authorization?.label ?: value
+    val stacked = detail != null && (LocalDensity.current.fontScale >= 1.4f || detail.length > 8)
+    val description = if (stacked) listOfNotNull(summary, detail).joinToString("\n") else summary
+    MiuixArrowPreference(title = title, summary = description, modifier = modifier.preferenceDivider(last),
         enabled = enabled, onClick = onClick, insideMargin = PaddingValues(horizontal = preferenceInset(), vertical = 14.dp),
         endActions = {
-            if (value != null) Text(value, Modifier.widthIn(max = 124.dp), fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (authorization != null) SystemStatusLabel(if (authorization) "已授權" else "未授權", authorization)
+            if (!stacked && value != null) Text(value, Modifier.widthIn(max = 124.dp), fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            if (!stacked && authorization != null) SystemStatusLabel(authorization.label, authorization.positive, authorization.loading)
         })
 }
 
@@ -839,7 +842,7 @@ internal fun LazyListScope.logPage(events: List<LogEvent>, expandedDays: List<St
             if (level != null) Text(level, fontSize = 12.sp, lineHeight = 18.sp,
                 fontWeight = FontWeight.SemiBold, color = ink)
         }
-        Text(event.message, fontSize = 14.sp, lineHeight = 22.sp, color = MiuixTheme.colorScheme.onSurface,
+        Text(logSummary(event.message), fontSize = 14.sp, lineHeight = 22.sp, color = MiuixTheme.colorScheme.onSurface,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     if(details) SystemModal("記錄詳情",{details=false}) {
@@ -850,6 +853,20 @@ internal fun LazyListScope.logPage(events: List<LogEvent>, expandedDays: List<St
                 color=MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
         SystemDialogDone({details=false})
+    }
+}
+
+internal fun logSummary(message: String): String {
+    val reason = message.substringAfter("java.net.", message).trimStart()
+    return when {
+        reason.startsWith("UnknownHostException") || reason.startsWith("Unable to resolve host") ->
+            "無法解析主機名稱，請檢查網路連線後重試。"
+        reason.startsWith("SocketTimeoutException") || reason.startsWith("Connect timed out", true) ||
+            reason.startsWith("Read timed out", true) || reason.equals("timeout", true) ->
+            "網路連線逾時，請稍後重試。"
+        reason.startsWith("ConnectException") || reason.startsWith("Failed to connect to", true) ->
+            "無法連線至伺服器，請稍後重試。"
+        else -> message
     }
 }
 
@@ -896,6 +913,7 @@ internal data class OverviewUiState(
                             workProgress != null -> "正在套用"
                             !state.enabled -> "已停用"
                             state.checkingRuntime -> "正在檢查"
+                            healthy && !state.rootMode -> "已套用"
                             healthy -> "已啟用"
                             else -> "需要重新套用"
                         },
@@ -936,28 +954,66 @@ internal fun packMenuEntry(packs: List<DownloadedTranslation>, loading: Boolean,
         loading -> listOf(DropdownItem("正在讀取漢化包…", enabled = false))
         packs.isEmpty() -> listOf(DropdownItem("下載漢化", onClick = onDownload,
             icon = { Icon(AppSymbols.Download, null, it.size(24.dp)) }))
-        else -> packs.map { pack -> DropdownItem(pack.name, summary = pack.version,
+        else -> packs.map { pack -> DropdownItem(pack.name, summary = packMenuVersion(pack.version),
             selected = isCurrentPack(pack, activePath, activeName, activeVersion), onClick = { onApply(pack) }) }
     })
 
 internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, activeName: String, activeVersion: String?): Boolean =
     (activePath?.let { it == pack.path } ?: (pack.name == activeName)) && pack.version != null && pack.version == activeVersion
 
-@Composable internal fun SystemQuickActions(onDownload: (() -> Unit)?, onDownloaded: () -> Unit, count: Int? = null) {
+internal fun packMenuVersion(version: String?): String? =
+    if (version?.startsWith("sha256:") == true) packVersionLabel(version) else version
+
+internal enum class LibraryStatus { Loading, Ready, Failed }
+
+@Composable internal fun SystemQuickActions(onDownload: (() -> Unit)?, onDownloaded: () -> Unit, count: Int? = null,
+    status: LibraryStatus = LibraryStatus.Ready) {
     SystemCard {
         if (onDownload != null) SystemArrowPreference("下載漢化", onClick = onDownload)
-        SystemArrowPreference("已下載漢化", value = count?.let { "$it 個" }, last = true, onClick = onDownloaded)
+        val value = when (status) {
+            LibraryStatus.Loading -> null
+            LibraryStatus.Failed -> "無法讀取"
+            LibraryStatus.Ready -> count?.let { "$it 個" }
+        }
+        SystemArrowPreference("已下載漢化", value = value, last = true, onClick = onDownloaded)
     }
 }
 
+internal data class AccessStatus(val label: String, val positive: Boolean? = null, val loading: Boolean = false)
+
+internal fun OverviewUiState.accessStatus(): AccessStatus {
+    if (!rootMode) {
+        val label = loadStatus.removePrefix("服務狀態：")
+        return when {
+            loadReady -> AccessStatus("已授權", true)
+            label == "未授權" -> AccessStatus(label, false)
+            label == "未安裝 Stellar" -> AccessStatus("未安裝")
+            else -> AccessStatus(label)
+        }
+    }
+    return when {
+        rootStatus == "正在請求" || scopeStatus == ModuleScopeStatus.CONNECTING.label ->
+            AccessStatus("正在檢查", loading = true)
+        rootStatus == "未檢查" -> AccessStatus(rootStatus)
+        rootStatus != "已授權" -> AccessStatus(rootStatus, false)
+        scopeStatus != ModuleScopeStatus.ENABLED.label -> AccessStatus(scopeStatus, false)
+        else -> AccessStatus("已授權", true)
+    }
+}
+
+internal fun OverviewUiState.translationDetails(selectedPack: DownloadedTranslation?): String = when {
+    name != "尚未選擇" -> "${packVersionLabel(packVersion)}；${if (enabled) "已套用" else "尚未套用"}"
+    selectedPack != null -> "${packVersionLabel(selectedPack.version)}；尚未套用"
+    else -> "尚未選擇漢化包"
+}
+
 @Composable internal fun SystemEnvironmentPanel(state: OverviewUiState, onCheckScope: () -> Unit,
-    onRequestRoot: () -> Unit, onAuthorize: () -> Unit, loadAction: String) {
+    onRequestRoot: () -> Unit, onAuthorize: () -> Unit, loadAction: String, selectedPack: DownloadedTranslation? = null) {
     var showDetails by remember { mutableStateOf(false) }
     var translationDetails by remember {mutableStateOf(false)}
-    val authorized = if (state.rootMode) state.scopeStatus == "已啟用" && state.rootStatus == "已授權" else state.loadReady
     SystemCard {
         SystemArrowPreference(if (state.rootMode) "環境與權限" else "Stellar 與權限",
-            authorization = authorized, onClick = {
+            authorization = state.accessStatus(), onClick = {
                 showDetails = true
                 if(state.rootMode) { onCheckScope();onRequestRoot() }
             })
@@ -970,7 +1026,7 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
             if (state.rootMode) {
                 Text("已準備 ${state.jsonFiles} 個文字資源；${if (state.fontReady) "字型已準備" else "字型尚未準備"}", fontSize = 14.sp)
                 Text(state.coverage, fontSize = 13.sp, lineHeight = 20.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            } else Text("${packVersionLabel(state.packVersion)}；${if(state.enabled) "已套用" else "尚未套用"}", fontSize = 14.sp)
+            } else Text(state.translationDetails(selectedPack), fontSize = 14.sp)
         }
         SystemDialogDone({ translationDetails = false })
     }
@@ -1118,7 +1174,8 @@ internal fun isCurrentPack(pack: DownloadedTranslation, activePath: String?, act
                 SystemSwitchPreference(
                     modifier = Modifier,
                     title = "相容模糊", last=true,
-                    summary = if (hazeRendererEnabled) "使用較柔和的模糊；效果不合適時可以關閉"
+                    summary = if (!blurEnabled) "背景模糊已關閉"
+                        else if (hazeRendererEnabled) "使用較柔和的模糊；效果不合適時可以關閉"
                         else "使用標準玻璃效果",
                     enabled = blurEnabled,
                     checked = hazeRendererEnabled,

@@ -132,7 +132,7 @@ class TranslationRepository(private val context: Context) {
     }
 
     private fun executeRoot(command: String): RootCommandResult {
-        check(rootMode()) { "目前模式不允許 Root 操作，請使用無 root 文件載入方式" }
+        check(rootMode()) { "目前模式不允許 Root 操作，請使用無 Root 文件載入方式" }
         return RootShell.run(command, timeoutMs = 120_000L)
     }
 
@@ -183,7 +183,7 @@ class TranslationRepository(private val context: Context) {
             val assets = release.getJSONArray("assets")
             val asset = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .singleOrNull { it.optString("name") == "${language.id}.zip" }
-                ?: error("無 root 來源缺少 ${language.id}.zip")
+                ?: error("無 Root 來源缺少 ${language.id}.zip")
             val entry=TranslationEntry("漢化-普通", "日文字形漢化（${language.label}）", "pzwboy / ghcruise / 都市零協會",
                 "保留來源的相近漢字，透過遊戲原生語言文件載入", asset.getString("browser_download_url"), "日文字形", release.optString("tag_name").takeIf {it.isNotBlank()}, asset.optString("digest").takeIf {it.matches(Regex("sha256:[a-f0-9]{64}"))})
             try { recoverNativeSourceVersions(entry) } catch(error: kotlinx.coroutines.CancellationException) {throw error}
@@ -437,7 +437,7 @@ class TranslationRepository(private val context: Context) {
         if (!rootMode()) return@withContext localPacks.downloaded()
         repairStorage()
         val result = executeRoot("find ${quote(PUBLIC_DOWNLOADS)} -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print")
-        if (!result.success) return@withContext emptyList()
+        check(result.success && !result.truncated) { "無法讀取已下載漢化" }
         result.output.lineSequence().filter(String::isNotBlank).mapNotNull { original ->
             val oldName = File(original).name
             if (isLegacyRootSimplified(oldName) && oldName != activeName()) {
@@ -551,7 +551,7 @@ class TranslationRepository(private val context: Context) {
     }
 
     fun setTargetLanguage(value: OverrideLanguage) {
-        require(rootMode() || value.id in setOf("jp", "kr")) { "無 root 模式只支援日語與韓語字形漢化" }
+        require(rootMode() || value.id in setOf("jp", "kr")) { "無 Root 模式只支援日語與韓語字形漢化" }
         prefs.edit().putString("override_language", value.id).apply()
     }
 
@@ -581,7 +581,7 @@ class TranslationRepository(private val context: Context) {
 
     /** Convert the installed bytes, not a possibly newer downloaded package with the same name. */
     internal suspend fun convertActive(conversion: TextConversion,progress: suspend (ApplyProgress)->Unit): ConversionResult = withContext(Dispatchers.IO) {
-        check(rootMode()) { "無 root 漢化需保留來源字形，不能進行繁簡轉換" }
+        check(rootMode()) { "無 Root 漢化需保留來源字形，不能進行繁簡轉換" }
         val name=activeName()
         check(name!="尚未選擇") {"目前尚未套用漢化"}
         val work=snapshotInstalled("convert-active",progress)

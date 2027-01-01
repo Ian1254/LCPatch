@@ -348,7 +348,7 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
                         }
                         else -> {
                             item { SystemSectionLabel("運作環境") }
-                            item { SystemCard { SystemDropdownPreference("運作模式", listOf("無 root", "Root ＋ LSPosed"), 1, {}); SystemModeHelp() } }
+                            item { SystemCard { SystemDropdownPreference("運作模式", listOf("無 Root", "Root ＋ LSPosed"), 1, {}); SystemModeHelp() } }
                             item { SystemSectionLabel("漢化") }
                             item { SystemCard {
                                 SystemDropdownPreference("覆蓋語言文件", listOf("日本語", "한국어", "English"), 0, {})

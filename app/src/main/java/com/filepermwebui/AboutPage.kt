@@ -131,7 +131,7 @@ internal fun LazyListScope.aboutContent(
         GlassCard(Modifier.fillMaxWidth(), insideMargin = PaddingValues(0.dp)) {
             SystemSecondaryEntry("遊戲與運作環境", last = false) {
                 AboutValue("遊戲版本", gameVersion)
-                AboutValue("運作模式", if (rootMode) "Root ＋ LSPosed" else "無 root · Stellar")
+                AboutValue("運作模式", if (rootMode) "Root ＋ LSPosed" else "無 Root · Stellar")
                 AboutValue("儲存目錄", if (rootMode) "/sdcard/LCPatch" else "App 私有儲存空間")
                 AboutValue("目標架構", "arm64-v8a")
                 AboutValue("介面風格", LocalSystemUiStyle.current.label)
