@@ -219,6 +219,7 @@ class MainActivity : ComponentActivity() {
         val downloadEntryKey = installingEntryKey ?: nativeDownloadEntryKey
         var changingTargetLanguage by taskState.changingTargetLanguage
         var downloadedPacks by remember { mutableStateOf<List<DownloadedTranslation>>(emptyList()) }
+        var libraryLoaded by remember(rootMode) { mutableStateOf(false) }
         var packMenuOpen by rememberSaveable { mutableStateOf(false) }
         var packMenuLoading by remember(packMenuOpen, rootMode) { mutableStateOf(packMenuOpen) }
         var packDeleteMode by rememberSaveable { mutableStateOf(false) }
@@ -751,6 +752,7 @@ class MainActivity : ComponentActivity() {
             if (packMenuOpen) {
                 try {
                     downloadedPacks = translations.downloaded()
+                    libraryLoaded = true
                     packMenuLoading = false
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
@@ -765,6 +767,7 @@ class MainActivity : ComponentActivity() {
                 if (!rootMode || page == OVERVIEW || page == DOWNLOAD || page == DOWNLOADED || page == CONVERSION) {
                     try {
                         downloadedPacks = translations.downloaded()
+                        libraryLoaded = true
                     } catch (error: kotlinx.coroutines.CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -1075,6 +1078,7 @@ class MainActivity : ComponentActivity() {
                                 checkingRuntime = checkingRuntime,
                                 onDownload = { navigateTo(DOWNLOAD) },
                                 onDownloaded = { navigateTo(DOWNLOADED) },
+                                downloadedCount = if (libraryLoaded) downloadedPacks.size else null,
                                 onLaunch = launchSelectedGame,
                                 loadReady = stellarStatus == "已授權",
                                 workProgress = applyProgress,
@@ -1437,7 +1441,7 @@ class MainActivity : ComponentActivity() {
         translationEnabled: Boolean, onTranslationEnabled: (Boolean) -> Unit,
         targetLanguage: OverrideLanguage, runtimeInspection: RuntimeInspection, activeVersion: String?, checkingRuntime: Boolean,
         onDownload: () -> Unit, onDownloaded: () -> Unit, onLaunch: () -> Unit, loadReady: Boolean, workProgress: ApplyProgress?,
-        onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?,
+        onChoosePack: () -> Unit, selectedPack: DownloadedTranslation?, downloadedCount: Int?,
         hasPackUpdate: Boolean, downloadedUpdate: DownloadedTranslation?, onApplyUpdate: (DownloadedTranslation) -> Unit,
         packMenu: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
     ) {
@@ -1448,7 +1452,7 @@ class MainActivity : ComponentActivity() {
         item { SystemTranslationPanel(state, onTranslationEnabled, onLaunch, onDownload, workProgress, selectedPack,
             onChoosePack, hasPackUpdate, packMenu, downloadedUpdate, onApplyUpdate) }
         // Without the game, the primary action already opens the download page.
-        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded) }
+        item { SystemQuickActions(if (game.installed) onDownload else null, onDownloaded, downloadedCount) }
         item { SystemSectionLabel("運作狀態") }
         item { SystemEnvironmentPanel(state, onCheckScope, onRequestRoot, onAuthorize, loadAction) }
 
@@ -1503,7 +1507,7 @@ class MainActivity : ComponentActivity() {
                 var sharing by remember { mutableStateOf(appPrefs.getBoolean(LimbusPresence.KEY, false)) }
                 val availability = remember(resumeRevision) { DiscordEndpoint.availability(this@MainActivity) }
                 val status by LimbusPresence.status.collectAsState()
-                SwitchPreference("Discord 豐富狀態",
+                SwitchPreference("Discord 豐富狀態", modifier = PreferenceItemModifier.animateContentSize(tween(220)),
                     summary = presenceSummary(availability, sharing, status),
                     enabled = availability == DiscordAvailability.AVAILABLE || sharing, checked = sharing, onCheckedChange = { enabled ->
                         appPrefs.edit().putBoolean(LimbusPresence.KEY, enabled).apply()

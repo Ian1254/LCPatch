@@ -144,6 +144,26 @@ class ActionMotionTest {
         ui.runOnIdle { assertEquals(packs[1], applied) }
     }
 
+    @Test fun singlePackStaysAnchoredDuringDrag() {
+        val pack = DownloadedTranslation("零協會漢化", "llc", version = "2026122501")
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                Scaffold { _ ->
+                    Box(Modifier.size(220.dp, 64.dp)) {
+                        SystemPackMenu(true, listOf(pack), false, pack.path, pack.name, pack.version, {}, {}, {})
+                    }
+                }
+            }
+        }
+        val row = ui.onNode(hasText(pack.name) and isSelected()).assertIsDisplayed()
+        val initial = row.getUnclippedBoundsInRoot()
+        row.performTouchInput { down(center); moveTo(center.copy(y = center.y + height * .8f), 120) }
+        try {
+            ui.mainClock.advanceTimeBy(64)
+            assertEquals(initial, row.assertIsDisplayed().getUnclippedBoundsInRoot())
+        } finally { row.performTouchInput { cancel() } }
+    }
+
     @Test fun logDaysStartCollapsedAndToggleIndependently() {
         val events = listOf(LogEvent("2026-11-13T12:00:00Z", "INFO", "done", "完成下載", ""),
             LogEvent("2026-11-12T12:00:00Z", "ERROR", "failed", "套用失敗", ""))

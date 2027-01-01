@@ -131,8 +131,11 @@ internal fun TopLevelProgressiveBar(
                 // Keep text behind the title illegible. Fade only below the glyphs,
                 // not across the full height of the status and title bars.
                 val extent = Size(size.width, size.height + GlassTopAppBarDefaults.BandOverhang.toPx())
-                val mask = Brush.verticalGradient(listOf(surface.copy(alpha = .94f), surface.copy(alpha = 0f)),
-                    startY = size.height - 10.dp.toPx(), endY = extent.height)
+                val mask = Brush.verticalGradient(
+                    0f to surface.copy(alpha = .96f), .32f to surface.copy(alpha = .82f),
+                    .72f to surface.copy(alpha = .22f), 1f to surface.copy(alpha = 0f),
+                    startY = size.height - 14.dp.toPx(), endY = extent.height
+                )
                 onDrawBehind { drawRect(mask, size = extent) }
             }.padding(top=statusInset,start=systemPageGutter() + CardInset,end=systemPageGutter()),
             verticalAlignment=Alignment.CenterVertically

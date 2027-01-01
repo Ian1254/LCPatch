@@ -332,8 +332,8 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
                     if (style != SystemUiStyle.HyperOS4) item { Spacer(Modifier.height(if(scrolled || atEnd) 0.dp else 64.dp)) }
                     when (page) {
                         0 -> {
-                            item { SystemTranslationPanel(sampleOverview, {}, {}, {}) }
-                            item { SystemQuickActions({}, {}) }
+                            item { SystemTranslationPanel(sampleOverview, {}, {}, {}, onChoosePack = {}, hasPackUpdate = true) }
+                            item { SystemQuickActions({}, {}, count = 2) }
                             item { SystemSectionLabel("運作狀態") }
                             item { SystemEnvironmentPanel(sampleOverview, {}, {}, {}, "選擇資料夾") }
 
@@ -383,6 +383,10 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 @Composable fun StandardDark()=ScreenFixture(SystemUiStyle.HyperOS4,true,floating=false)
 @PreviewTest @Preview(name="Overview",widthDp=393,heightDp=852)
 @Composable fun HyperOverview()=ScreenFixture(SystemUiStyle.HyperOS4,false,0)
+@PreviewTest @Preview(name="OverviewLarge",widthDp=320,heightDp=1000,fontScale=1.5f)
+@Composable fun OverviewLarge()=ScreenFixture(SystemUiStyle.HyperOS4,true,0)
+@PreviewTest @Preview(name="OverviewWide",widthDp=800,heightDp=640)
+@Composable fun OverviewWide()=ScreenFixture(SystemUiStyle.HyperOS4,true,0)
 @PreviewTest @Preview(name="Logs",widthDp=393,heightDp=852)
 @Composable fun HyperLogs()=ScreenFixture(SystemUiStyle.HyperOS4,true,1)
 @PreviewTest @Preview(name="Small",widthDp=320,heightDp=720)
@@ -444,11 +448,12 @@ private val sampleOverview = OverviewUiState("零協會漢化", "繁體中文", 
 
 @Composable private fun AboutFixture(mode: String) = SystemUiTheme(SystemUiStyle.HyperOS4, mode) {
     val state = rememberLazyListState()
+    val light = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(.31f) }
     SystemCanvas {
-        LazyColumn(Modifier.fillMaxSize().then(aboutBackground(state)), state = state,
+        LazyColumn(Modifier.fillMaxSize().then(aboutBackground(state, light)), state = state,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 48.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            aboutContent(state, "1.0", false) {}
+            aboutContent(state, "1.0", false, light) {}
         }
     }
 }
