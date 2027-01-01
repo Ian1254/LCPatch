@@ -82,6 +82,9 @@ import top.yukonga.miuix.kmp.theme.*
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.glass.glassPanel
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.blur.HazeBlurStyle
@@ -494,14 +497,23 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
 }
 
 @Composable internal fun SystemBottomNavigation(index: Int, labels: List<String>, icons: List<ImageVector>, floating: Boolean,
-    backdrop: Backdrop? = null, hazeState: HazeState? = null, targetIndex: Int = index, onSelected: (Int) -> Unit) {
-    if(!floating) { SystemStandardBottomNavigation(targetIndex,labels,icons,onSelected); return }
+    backdrop: Backdrop? = null, hazeState: HazeState? = null, targetIndex: Int = index,
+    moduleReveal: Float? = null, onSelected: (Int) -> Unit) {
+    val reveal = moduleReveal?.coerceIn(0f, 1f)
+    if (!floating) {
+        if (reveal == null) SystemStandardBottomNavigation(targetIndex, labels, icons, onSelected)
+        else top.yukonga.miuix.kmp.basic.NavigationBar(color = MiuixTheme.colorScheme.surfaceContainer) {
+            ModuleTabRow(reveal, targetIndex, labels, icons, onSelected)
+        }
+        return
+    }
     val dark = LocalSystemUiDark.current
     val density = LocalDensity.current
     val large = density.fontScale > 1.4f
     val labelHeight = with(density) { 14.sp.toDp() }
     val barHeight = maxOf(54.dp, 40.dp+labelHeight*(if (large) 2 else 1))
-    val preferredWidth = (labels.size*88-(labels.size-1)*10+6).dp
+    val count = if (reveal == null) labels.size.toFloat() else 3f + reveal
+    val preferredWidth = (16f + 78f * count).dp
     val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottom = maxOf(24.dp, inset + 8.dp)
     if (hazeState == null) {
@@ -509,7 +521,17 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             labels.mapIndexed { i, label -> GlassNavigationItem(icon = icons[i], label = label) }
         }
         Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = bottom), Alignment.Center) {
-            GlassNavigationBar(
+            if (reveal != null) {
+                val panel = Modifier.widthIn(max = preferredWidth).fillMaxWidth().glassPanel(
+                    backdrop = backdrop, shape = GlassNavigationBarDefaults.shape(),
+                    material = GlassNavigationBarDefaults.material(), stroke = GlassNavigationBarDefaults.stroke(),
+                    shadow = GlassShadows.Float, shading = false,
+                    fallback = Modifier.background(MiuixTheme.colorScheme.surfaceContainer)
+                ).padding(3.dp)
+                Box(panel) {
+                    ModuleTabRow(reveal, targetIndex, labels, icons, onSelected, barHeight - 6.dp)
+                }
+            } else GlassNavigationBar(
                 items = items, selectedIndex = targetIndex, onSelect = onSelected, backdrop = backdrop,
                 modifier = Modifier.widthIn(max = preferredWidth), height = barHeight,
                 defaultWindowInsetsPadding = false
@@ -535,6 +557,10 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
             .shadow(if(dark) 10.dp else 14.dp, shape, ambientColor = Color.Black.copy(alpha = if(dark) .18f else .24f), spotColor = Color.Black.copy(alpha = if(dark) .18f else .24f))
             .clip(shape).then(glass).background(tint)
             .border(if(dark) .8.dp else 1.dp,rim,shape).padding(3.dp)) {
+            if (reveal != null) {
+                ModuleTabRow(reveal, targetIndex, labels, icons, onSelected, itemHeight, haze = true)
+                return@BoxWithConstraints
+            }
             val cell = (maxWidth-gap*(labels.size-1))/labels.size
             val stride = cell+gap
             val stridePx = with(density) { stride.toPx() }
@@ -598,6 +624,55 @@ private val LocalSystemModalClose = staticCompositionLocalOf<(() -> Unit)?> { nu
                         Text(label,color=ink,fontSize=11.sp,lineHeight=14.sp,
                             maxLines=if(large) 2 else 1,fontWeight=FontWeight.Medium)
                     }
+                }
+            }
+        }
+    }
+}
+
+// Only the transition needs fractional slots. At rest Miuix owns gestures and focus.
+@Composable
+private fun ModuleTabRow(
+    reveal: Float, selected: Int, labels: List<String>, icons: List<ImageVector>, onSelected: (Int) -> Unit,
+    floatingHeight: Dp? = null, haze: Boolean = false
+) {
+    val dark = LocalSystemUiDark.current
+    val overhang = if (floatingHeight != null) 10.dp else 0.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val stride = (maxWidth - overhang) / (3f + reveal)
+        val cell = stride + overhang
+        labels.forEachIndexed { i, label ->
+            val module = i == 1
+            val slot = when (i) {
+                0 -> 0f
+                1 -> .5f + reveal / 2f
+                else -> i - 1f + reveal
+            }
+            val active = i == selected
+            val item = Modifier.offset(x = stride * slot).width(cell).then(
+                if (!module) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer {
+                    alpha = ((reveal - .2f) / .8f).coerceIn(0f, 1f)
+                    scaleX = .55f + .45f * reveal
+                    scaleY = scaleX
+                    translationY = 8.dp.toPx() * (1f - reveal)
+                }
+            )
+            if (floatingHeight == null) {
+                Row(item) {
+                    NavigationBarItem(selected = active, onClick = { if (!module) onSelected(i) },
+                        icon = icons[i], label = label)
+                }
+            } else {
+                val ink = if (haze) (if (dark) Color.White else Color.Black).copy(alpha = if (active) .9f else .6f)
+                    else MiuixTheme.colorScheme.onBackground
+                val fill = if (active) GlassNavigationBarDefaults.indicatorColor() else Color.Transparent
+                val action = if (module) Modifier else Modifier.selectable(active, role = Role.Tab) { onSelected(i) }
+                Column(item.height(floatingHeight).background(fill, CircleShape).then(action),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(icons[i], null, Modifier.size(if (haze) 28.dp else 25.dp), tint = ink)
+                    if (haze) Text(label, color = ink, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+                    else Text(label, color = ink, style = MiuixTheme.textStyles.footnote2,
+                        fontSize = with(LocalDensity.current) { (if (fontScale >= 1.6f) 16.dp else 11.dp).toSp() })
                 }
             }
         }

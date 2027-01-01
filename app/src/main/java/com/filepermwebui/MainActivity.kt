@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -169,7 +170,17 @@ class MainActivity : ComponentActivity() {
         var rootMode by remember { mutableStateOf(translations.rootMode()) }
         var appliedMods by remember { mutableStateOf(appPrefs.getBoolean("mods_active", false)) }
         var modsEnabled by remember { mutableStateOf(appPrefs.getBoolean("mods_enabled", appliedMods)) }
-        val modsVisible = rootMode && modsEnabled
+        // Delay the pager rebuild until the native switch settles. Reversing a toggle
+        // cancels the old animation without ever mounting an intermediate pager.
+        val showModTab = rootMode && modsEnabled
+        val modReveal = remember { Animatable(if (showModTab) 1f else 0f) }
+        var settledModTab by remember { mutableStateOf(showModTab) }
+        LaunchedEffect(showModTab) {
+            val target = if (showModTab) 1f else 0f
+            if (modReveal.value != target) modReveal.animateTo(target, tween(360, easing = PageTransitionEasing))
+            settledModTab = showModTab
+        }
+        val modsVisible = rootMode && settledModTab
         val topPages = if (modsVisible) ROOT_TOP_LEVEL_PAGES else TOP_LEVEL_PAGES
         val pagerState = key(modsVisible) {
             rememberPagerState(initialPage = topPages.indexOf(page).coerceAtLeast(0), pageCount = { topPages.size })
@@ -990,7 +1001,8 @@ class MainActivity : ComponentActivity() {
                 Modifier.fillMaxSize().nestedScroll(visibleScrollBehavior.nestedScrollConnection)
             }
             val hyper = LocalSystemUiStyle.current == SystemUiStyle.HyperOS4
-            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState) else Modifier)) {
+            val light = if (visiblePage == ABOUT) aboutLight(aboutListState) else null
+            Box(Modifier.fillMaxSize().then(if (visiblePage == ABOUT) aboutBackground(aboutListState, light) else Modifier)) {
                 key(visiblePage) {
                     val listContent: @Composable () -> Unit = { LazyColumn(
                         state = visibleListState,
@@ -1140,7 +1152,7 @@ class MainActivity : ComponentActivity() {
                             LOGS -> logPage(events, expandedDays) { day ->
                                 expandedDays = ArrayList(expandedDays).apply { if (!remove(day)) add(day) }
                             }
-                            ABOUT -> aboutContent(aboutListState, game.version, rootMode) {
+                            ABOUT -> aboutContent(aboutListState, game.version, rootMode, light) {
                                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Ian1254/LCPatch"))) }
                                     .onFailure { taskState.error("無法開啟 GitHub，請確認已安裝瀏覽器") }
                             }
@@ -1321,11 +1333,13 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         if (topLevelScreen) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                val moving = modReveal.isRunning || settledModTab != showModTab
+                                val tabs = if (moving) ROOT_TOP_LEVEL_PAGES else topPages
                                 key(modsVisible) {
                                     SystemBottomNavigation(
-                                        index = pagerState.currentPage,
-                                        labels = topPages.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
-                                        icons = topPages.map { when (it) {
+                                        index = tabs.indexOf(topPages.getOrNull(pagerState.currentPage)).coerceAtLeast(0),
+                                        labels = tabs.map { if (it == GAME_MODS) "模組" else pageTitle(it) },
+                                        icons = tabs.map { when (it) {
                                             OVERVIEW -> AppSymbols.Home
                                             GAME_MODS -> AppSymbols.Mods
                                             LOGS -> AppSymbols.Logs
@@ -1334,8 +1348,12 @@ class MainActivity : ComponentActivity() {
                                         floating = navigationStyle == "floating",
                                         backdrop = activeBarBackdrop,
                                         hazeState = activeHazeState,
-                                        targetIndex = topNavigationTarget,
-                                        onSelected = { index -> topPages.getOrNull(index)?.let(::navigateTo) }
+                                        targetIndex = tabs.indexOf(topPages.getOrNull(topNavigationTarget)).coerceAtLeast(0),
+                                        moduleReveal = if (moving) modReveal.value else null,
+                                        onSelected = { index ->
+                                            tabs.getOrNull(index)?.takeIf { it in topPages && (it != GAME_MODS || modsEnabled) }
+                                                ?.let(::navigateTo)
+                                        }
                                     )
                                 }
                             }
@@ -1359,7 +1377,7 @@ class MainActivity : ComponentActivity() {
                                 val fling = PagerDefaults.flingBehavior(pagerState, snapAnimationSpec = PagerNavigationSpringSpec)
                                 HorizontalPager(
                                     state = pagerState,
-                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages),
+                                    modifier = Modifier.fillMaxSize().pagerGestureOverride(pagerState, fling, enabled = page in topPages && settledModTab == showModTab),
                                     flingBehavior = fling,
                                     pageNestedScrollConnection = PagerGestureNestedScrollConnection,
                                     beyondViewportPageCount = 1,

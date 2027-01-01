@@ -59,6 +59,36 @@ class ActionMotionTest {
         ui.waitForIdle()
     }
 
+    @Test fun moduleSlotMovesExistingTabsWithoutChangingTheSelectedPage() {
+        val reveal = mutableStateOf(0f)
+        val floating = mutableStateOf(true)
+        var tapped = -1
+        ui.setContent {
+            SystemUiTheme(SystemUiStyle.HyperOS4, "dark") {
+                SystemBottomNavigation(3, listOf("概觀", "模組", "日誌", "設定"),
+                    listOf(AppSymbols.Home, AppSymbols.Mods, AppSymbols.Logs, AppSymbols.Settings),
+                    floating = floating.value, moduleReveal = reveal.value) { tapped = it }
+            }
+        }
+        fun logsAt(fraction: Float): Float {
+            ui.runOnIdle { reveal.value = fraction }
+            ui.onNodeWithText("設定").assertIsSelected()
+            val bounds = ui.onNodeWithText("日誌").getUnclippedBoundsInRoot()
+            return (bounds.left.value + bounds.right.value) / 2f
+        }
+        for (style in listOf(true, false)) {
+            ui.runOnIdle { floating.value = style }
+            val start = logsAt(0f)
+            val mid = logsAt(.5f)
+            val end = logsAt(1f)
+            check(start < mid && mid < end)
+            assertEquals(mid, logsAt(.5f), .5f)
+            ui.onNodeWithText("日誌").performClick()
+            ui.runOnIdle { assertEquals(2, tapped); tapped = -1 }
+            assertEquals(start, logsAt(0f), .5f)
+        }
+    }
+
     @Test fun pressingATabAndCancellingRestoresItsAppearanceWithoutNavigating() {
         val selection = mutableStateOf(0)
         lateinit var keyboard: () -> Unit
